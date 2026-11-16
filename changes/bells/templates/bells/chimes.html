@@ -29,6 +29,7 @@
             {% if next_url %}<a class="pagebtn" id="chimes-next" href="{{ next_url }}">Next &#9654;</a>{% else %}<span class="pagebtn off">Next &#9654;</span>{% endif %}
           </nav>
         {% endif %}
+        {% include "bells/chime_player.html" with image_id="chimes-image" full=False %}
       {% else %}
         <p id="chimes-empty">No tunes yet. Add one in the admin (Bells &rsaquo; Chime tunes).</p>
       {% endif %}
@@ -62,6 +63,7 @@
       Enter: "{{ full_url|escapejs }}"
     };
     document.addEventListener("keydown", function (ev) {
+      if (ev.target && /^(BUTTON|INPUT)$/.test(ev.target.tagName)) { return; }   // the player's own
       var url = keys[ev.key];
       if (url) { window.location.href = url; }
     });

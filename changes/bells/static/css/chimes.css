@@ -52,7 +52,7 @@ body.chimes {
 .chimes_count { color: green; font-size: large; padding-right: 0.5rem; }
 
 /* Full screen: only the sheet. */
-body.chime-full { background: #000; overflow: hidden; }
+body.chime-full { background: #000; overflow: hidden; font-family: system-ui, sans-serif; }
 #chime-full-back { display: block; width: 100vw; height: 100vh; }
 #chime-full-image { display: block; width: 100vw; height: 100vh; object-fit: contain; }
 .fullbtn { position: fixed; top: 50%; transform: translateY(-50%);
@@ -60,3 +60,25 @@ body.chime-full { background: #000; overflow: hidden; }
            padding: 1rem; }
 #chime-full-prev { left: 0; }
 #chime-full-next { right: 0; }
+
+/* Player: Play / Stop / tempo over the top of the sheet, and the dot. */
+:root {
+  --chime-dot-size: 2.2vh;
+  --chime-dot-colour: rgba(230, 0, 0, 0.75);
+}
+.chime-player { position: absolute; left: 0.5rem; top: 0.5rem; display: flex;
+                align-items: center; gap: 0.5rem; flex-wrap: wrap;
+                background: rgba(0, 0, 0, 0.55); padding: 0.3rem 0.5rem; border-radius: 0.6rem;
+                color: #f1e3c2; font-size: 2.2vh; z-index: 2; }
+.chime-player-full { position: fixed; opacity: 0.35; }
+.chime-player-full:hover, .chime-player-full:focus-within { opacity: 1; }
+.chime-player button.pagebtn { cursor: pointer; font-family: inherit; }
+.chime-player button:disabled { opacity: 0.4; }
+.chime-tempo input { vertical-align: middle; width: 12vw; }
+.chime-status { min-width: 6em; }
+.chime-warning { color: #ffcf4a; }
+.chime-dot { position: fixed; width: var(--chime-dot-size); height: var(--chime-dot-size);
+             margin: calc(var(--chime-dot-size) / -2) 0 0 calc(var(--chime-dot-size) / -2);
+             border-radius: 50%; background: var(--chime-dot-colour);
+             box-shadow: 0 0 0.6vh rgba(255, 0, 0, 0.9); pointer-events: none; z-index: 3;
+ }
