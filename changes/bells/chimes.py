@@ -44,6 +44,10 @@ LY_FILE = "source.ly"                            # the tune's own .ly in that fo
 LY_EXTENSIONS = (".ly",)
 LY_INCLUDE_EXTENSIONS = (".ly", ".ily")          # files a tune may \include
 LY_FOLDER_FALLBACK = "tune"                      # a tune with no slug yet
+LY_HISTORY_DIR = "ly-history"                    # earlier .ly versions, one folder per tune id
+LY_HISTORY_NAME = "{stamp}-{sha8}.ly"            # e.g. 20261124-162000-9f2c1a3b.ly
+LY_HISTORY_STAMP = "%Y%m%d-%H%M%S"
+LY_HISTORY_SHA_CHARS = 8
 MIDI_EXTENSIONS = (".mid", ".midi")
 NOTEMAP_EXTENSIONS = (".json",)
 PAGE_IMAGE_FORMAT = "png"
@@ -108,6 +112,16 @@ def ly_upload_to(instance, filename) -> str:
     includes sit together, so the folder builds on its own."""
     folder = getattr(instance, "slug", "") or LY_FOLDER_FALLBACK
     return "%s/%s/%s" % (LY_DIR, folder, Path(filename).name)
+
+
+def ly_history_upload_to(instance, filename) -> str:
+    """ly-history/<tune id>/<filename>: by id, so a new slug keeps the history."""
+    return "%s/%s/%s" % (LY_HISTORY_DIR, instance.tune_id, Path(filename).name)
+
+
+def ly_history_name(when, sha: str) -> str:
+    return LY_HISTORY_NAME.format(stamp=when.strftime(LY_HISTORY_STAMP),
+                                  sha8=sha[:LY_HISTORY_SHA_CHARS])
 
 
 def ly_include_name_ok(name: str) -> bool:

@@ -49,12 +49,16 @@ from pathlib import Path
 
 from django import forms
 from django.contrib import messages
-from django.urls import reverse
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponseNotAllowed, HttpResponseRedirect
+from django.shortcuts import get_object_or_404
+from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from . import chimes as chime_files
-from . import chime_midi, chime_notemap
-from .models import ChimeTune, ChimePage, ChimeOutputs
+from . import chime_marker, chime_midi, chime_notemap
+from .models import ChimeTune, ChimePage, ChimeOutputs, ChimeLyVersion, CHIME_LY_TIME_FORMAT
 
 
 BELL_WARNING_MAX_LINES = 40
@@ -138,7 +142,11 @@ class ChimeTuneAdmin(admin.ModelAdmin):
     list_filter = ["enable"]
     search_fields = ["title", "notes"]
     readonly_fields = ("page_count", "rendered", "render_error", "source_sha256",
-                       "bell_warning", "lilypond_source", "ly_sha256")
+                       "bell_warning", "lilypond_source", "made_by", "ly_sha256",
+                       "earlier_versions")
+
+    REBUILD_WORDS = ("The sheet pictures, MIDI and note map were made from a different .ly. "
+                     "Rebuild the bundle on raspberrypi from this .ly and load it again.")
 
     @admin.display(description="8 bells", boolean=True)
     def on_the_bells(self, tune):
@@ -169,9 +177,68 @@ class ChimeTuneAdmin(admin.ModelAdmin):
             ((reverse("chime_ly_file", args=[tune.slug, n]),
               "%s.ly" % tune.slug if n == main else n) for n in names))
         if len(names) > 1:
-            return format_html("{}<br><small>Keep the included files next to the .ly "
-                               "when you open it in Frescobaldi.</small>", links)
+            links = format_html("{}<br><small>Keep the included files next to the .ly "
+                                "when you open it in Frescobaldi.</small>", links)
+        if tune.ly_out_of_date():
+            links = format_html('{}<br><strong style="color:#b00">&#9888; {}</strong>',
+                                links, self.REBUILD_WORDS)
         return links
+
+    @admin.display(description="Made by")
+    def made_by(self, tune):
+        found = tune.ly_marker()
+        if found is None:
+            return "no .ly yet"
+        if found["ours"]:
+            return chime_marker.describe(found)
+        return format_html("<strong>Not made by Sandchime</strong> (a foreign .ly, used as it "
+                           "is; it has no {} marker at its top).", chime_marker.MARKER_TAG)
+
+    @admin.display(description="Earlier versions of the .ly")
+    def earlier_versions(self, tune):
+        versions = list(tune.ly_versions.all()) if tune.pk else []
+        if not versions:
+            return "none yet (an earlier .ly is kept here whenever a new one replaces it)"
+        rows = format_html_join(
+            "", '<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>'
+                '<td><a href="{}" download>Download</a></td>'
+                '<td><button type="submit" formaction="{}" formmethod="post" '
+                'onclick="return confirm(\'Put this version back as the current .ly?\');">'
+                'Revert to this version</button></td></tr>',
+            ((timezone.localtime(v.saved_at).strftime(CHIME_LY_TIME_FORMAT),
+              v.sha256[:chime_files.LY_HISTORY_SHA_CHARS],
+              "Sandchime" if v.marker()["ours"] else "foreign", v.note,
+              reverse("chime_ly_version", args=[tune.slug, v.pk]),
+              reverse("admin:bells_chimetune_ly_revert", args=[tune.pk, v.pk]))
+             for v in versions))
+        return format_html(
+            '<table><tr><th>Saved</th><th>sha256</th><th>Made by</th><th>Why kept</th>'
+            '<th></th><th></th></tr>{}</table><small>Reverting keeps the current .ly here '
+            'too.  It does not remake the pictures or MIDI: rebuild on raspberrypi and '
+            'load again.</small>', rows)
+
+    def get_urls(self):
+        return [path("<int:tune_pk>/ly-revert/<int:version_pk>/",
+                     self.admin_site.admin_view(self.ly_revert_view),
+                     name="bells_chimetune_ly_revert")] + super().get_urls()
+
+    def ly_revert_view(self, request, tune_pk, version_pk):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        tune = get_object_or_404(ChimeTune, pk=tune_pk)
+        if not self.has_change_permission(request, tune):
+            raise PermissionDenied
+        version = get_object_or_404(ChimeLyVersion, pk=version_pk, tune=tune)
+        if tune.revert_ly(version):
+            self.message_user(request, "The version saved %s is the current .ly again (the "
+                              "one it replaced is kept below).  %s" % (
+                                  timezone.localtime(version.saved_at).strftime(
+                                      CHIME_LY_TIME_FORMAT), self.REBUILD_WORDS),
+                              messages.SUCCESS)
+        else:
+            self.message_user(request, "That version is already the current .ly; nothing "
+                              "changed.", messages.INFO)
+        return HttpResponseRedirect(reverse("admin:bells_chimetune_change", args=[tune.pk]))
 
     def save_model(self, request, obj, form, change):
         try:

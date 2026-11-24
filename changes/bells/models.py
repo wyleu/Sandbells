@@ -176,8 +176,10 @@ class Function(models.Model):
 # Chimes: handbell tune sheets (bells/chimes.py does the file work)
 # ---------------------------------------------------------------------------
 
+import hashlib
 from pathlib import Path
 
+from django.core.files.base import ContentFile
 from django.core.validators import FileExtensionValidator
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -185,7 +187,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from . import chimes as chime_files
-from . import chime_midi, chime_notemap
+from . import chime_marker, chime_midi, chime_notemap
 
 CHIME_TITLE_MAX = 200
 CHIME_SLUG_MAX = 200
@@ -193,6 +195,8 @@ CHIME_ORDER_DEFAULT = 100
 CHIME_FILE_NAME_MAX = 255
 CHIME_SHA256_LEN = 64
 CHIME_SLUG_FALLBACK = "tune"
+CHIME_LY_NOTE_MAX = 200
+CHIME_LY_TIME_FORMAT = "%d %b %Y %H:%M"         # shown to people, local time
 
 
 def _read_field_file(field_file) -> bytes:
@@ -250,6 +254,10 @@ class ChimeTune(models.Model):
         help_text="The tune's .ly from chime-build: the master copy the sheet, "
                   "MIDI and note map are made from")
     ly_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
+    ly_built_sha256 = models.CharField(
+        max_length=CHIME_SHA256_LEN, blank=True, editable=False,
+        help_text="sha256 of the .ly the sheet, MIDI and note map were made from "
+                  "(the bundle's); differs from ly_sha256 after a revert")
 
     class Meta:
         ordering = ["order", "title"]
@@ -315,6 +323,62 @@ class ChimeTune(models.Model):
             return chime_files.file_sha256(Path(self.ly.path))
         except OSError:
             return ""
+
+    def ly_marker(self) -> dict:
+        """The Sandchime marker of the stored .ly (chime_marker.read_marker),
+        or None when there is no .ly."""
+        if not self.ly:
+            return None
+        try:
+            text = Path(self.ly.path).read_text(errors="replace")
+        except OSError:
+            return None
+        return chime_marker.read_marker(text)
+
+    def ly_out_of_date(self) -> bool:
+        """True when the .ly is not the one the sheet and MIDI were made from
+        (after a revert): they need making again on the desk Pi."""
+        return bool(self.ly_sha256 and self.ly_built_sha256
+                    and self.ly_sha256 != self.ly_built_sha256)
+
+    def keep_ly_version(self, note: str = "") -> "ChimeLyVersion | None":
+        """Copy the current .ly into the history (before it is replaced).
+        None when there is nothing to keep."""
+        if not (self.pk and self.ly):
+            return None
+        try:
+            data = Path(self.ly.path).read_bytes()
+        except OSError:
+            return None
+        sha = hashlib.sha256(data).hexdigest()
+        when = timezone.now()
+        version = ChimeLyVersion(tune=self, sha256=sha, saved_at=when,
+                                 note=note[:CHIME_LY_NOTE_MAX])
+        version.file.save(chime_files.ly_history_name(when, sha), ContentFile(data),
+                          save=True)
+        return version
+
+    def revert_ly(self, version: "ChimeLyVersion") -> bool:
+        """Make an earlier version the current .ly again; the one it replaces
+        is kept in the history first.  The pictures, MIDI and note map are not
+        remade here (no LilyPond on this Pi).  False if it already is current."""
+        if version.tune_id != self.pk:
+            raise ValueError("that version belongs to another tune")
+        with version.file.open("rb") as f:
+            data = f.read()
+        sha = hashlib.sha256(data).hexdigest()
+        if self.ly and sha == self.ly_hash():
+            return False
+        self.keep_ly_version("replaced when the version saved %s was put back"
+                             % timezone.localtime(version.saved_at).strftime(
+                                 CHIME_LY_TIME_FORMAT))
+        if self.ly and Path(self.ly.path).parent.is_dir():
+            Path(self.ly.path).write_bytes(data)
+        else:
+            self.ly.save(chime_files.LY_FILE, ContentFile(data), save=False)
+        self.ly_sha256 = sha
+        ChimeTune.objects.filter(pk=self.pk).update(ly=self.ly.name, ly_sha256=sha)
+        return True
 
     def notemap_data(self):
         """The note map as a dict, or None (no note map, or unreadable)."""
@@ -409,6 +473,43 @@ def _chime_tune_deleted(sender, instance, **kwargs):
     if instance.ly:                     # the folder, with the files it includes
         shutil.rmtree(chime_files.chimes_root() / Path(instance.ly.name).parent,
                       ignore_errors=True)
+    if instance.pk is not None:         # its earlier .ly versions
+        shutil.rmtree(chime_files.chimes_root() / chime_files.LY_HISTORY_DIR / str(instance.pk),
+                      ignore_errors=True)
+
+
+class ChimeLyVersion(models.Model):
+    """An earlier .ly of a tune, kept when a new one replaced it (a bundle
+    load or a revert), so it can be downloaded or put back."""
+    tune = models.ForeignKey("ChimeTune", related_name="ly_versions", on_delete=models.CASCADE)
+    file = models.FileField(upload_to=chime_files.ly_history_upload_to,
+                            storage=chime_files.chime_storage, max_length=CHIME_FILE_NAME_MAX)
+    sha256 = models.CharField(max_length=CHIME_SHA256_LEN)
+    saved_at = models.DateTimeField(default=timezone.now,
+                                    help_text="When it stopped being the current .ly")
+    note = models.CharField(max_length=CHIME_LY_NOTE_MAX, blank=True)
+
+    class Meta:
+        ordering = ["-saved_at", "-pk"]
+        verbose_name = "earlier LilyPond version"
+
+    def __str__(self):
+        return "%s, %s (%s)" % (self.tune.title,
+                                timezone.localtime(self.saved_at).strftime(CHIME_LY_TIME_FORMAT),
+                                self.sha256[:chime_files.LY_HISTORY_SHA_CHARS])
+
+    def marker(self) -> dict:
+        try:
+            with self.file.open("rb") as f:
+                return chime_marker.read_marker(f.read().decode("utf-8", "replace"))
+        except OSError:
+            return chime_marker.read_marker("")
+
+
+@receiver(post_delete, sender=ChimeLyVersion)
+def _chime_ly_version_deleted(sender, instance, **kwargs):
+    if instance.file:
+        chime_files.chime_storage.delete(instance.file.name)
 
 
 CHIME_PORT_MAX = 100

@@ -10,7 +10,12 @@ or its .chime.zip.  The bundle's score.pdf becomes the sheet, and its MIDI
 and note map make Play and the dot work.  Its source.ly (the tune's LilyPond
 master copy) and the files that includes, such as bell-colours.ily, are kept
 too, in the tune's ly/ folder.  An older bundle without source.ly still
-loads; a warning says so."""
+loads; a warning says so.
+
+When the bundle's .ly differs from the one already stored, the old one is
+kept as an earlier version (admin, or  manage.py chime_ly_revert).  Each
+.ly is reported as made by Sandchime (it has the SANDCHIME-LY marker that
+tools/chimes/ly2chime writes) or foreign; a foreign .ly loads the same."""
 
 import json
 import shutil
@@ -22,6 +27,7 @@ from pathlib import Path
 from django.core.files import File
 from django.core.management.base import BaseCommand, CommandError
 
+from bells import chime_marker
 from bells import chimes as chime_files
 from bells.models import ChimeTune, CHIME_ORDER_DEFAULT
 
@@ -152,6 +158,7 @@ class Command(BaseCommand):
         if ly_path:
             tune.slug = tune.slug or tune._unique_slug()   # the ly/<slug>/ folder
             self._store_ly(tune, ly_path)
+            tune.ly_built_sha256 = chime_files.file_sha256(ly_path)
         try:
             tune.save()
         except chime_files.ChimeRenderError as e:
@@ -164,6 +171,14 @@ class Command(BaseCommand):
                           % ("added" if created else "updated", tune.title,
                              tune.page_count,
                              ", LilyPond source" if ly_path else "", tune.slug))
+        if ly_path:
+            found = chime_marker.read_marker(ly_path.read_text(errors="replace"))
+            if found["ours"]:
+                self.stdout.write("  LilyPond source: %s" % chime_marker.describe(found))
+            else:
+                self.stdout.write("  NOTE: this tune's .ly was not made by Sandchime (no %s "
+                                  "marker at its top); it is loaded as it is."
+                                  % chime_marker.MARKER_TAG)
         if tune.bell_problems:
             lines = tune.bell_problems.splitlines()
             self.stdout.write("WARNING: %d note(s) are not on the 8 bells, e.g. %s"
@@ -200,6 +215,10 @@ class Command(BaseCommand):
         storage = chime_files.chime_storage
         if tune.ly and sha == tune.ly_sha256 and storage.exists(tune.ly.name):
             return
+        if tune.ly and storage.exists(tune.ly.name):
+            kept = tune.keep_ly_version("replaced by a bundle load")
+            if kept:
+                self.stdout.write("  the previous .ly is kept as an earlier version (%s)" % kept)
         target = chime_files.ly_upload_to(tune, chime_files.LY_FILE)
         if storage.exists(target):          # keep the plain name, no _abc123 copies
             storage.delete(target)

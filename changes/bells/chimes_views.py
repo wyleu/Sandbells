@@ -130,6 +130,21 @@ def chime_ly_file(request, slug, name):
                         content_type=LY_CONTENT_TYPE)
 
 
+@staff_member_required
+def chime_ly_version(request, slug, pk):
+    """An earlier .ly of the tune, as a download (the admin's history list)."""
+    from bells.models import ChimeLyVersion
+    tune = get_object_or_404(ChimeTune, slug=slug)
+    version = get_object_or_404(ChimeLyVersion, pk=pk, tune=tune)
+    try:
+        fh = version.file.open("rb")
+    except OSError:
+        raise Http404("that version's file is missing")
+    return FileResponse(fh, as_attachment=True,
+                        filename="%s-%s.ly" % (tune.slug, Path(version.file.name).stem),
+                        content_type=LY_CONTENT_TYPE)
+
+
 # ---------------------------------------------------------------------------
 # Player: Play / Stop / state, and the note map the dot follows
 # ---------------------------------------------------------------------------
