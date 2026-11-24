@@ -46,7 +46,8 @@ tune = {
   \key f \major
   \numericTimeSignature \time 4/4
   % Rhythm from the printed sheet (C major, transposed up a fourth onto the bells):
-  % each verse bar is quaver, quaver, minim, crotchet.  Play order A1 A2 B A1 A2.
+  % each verse bar is quaver, quaver, minim, crotchet.  Play order A1 A2 B B A1 A2
+  % (the chorus, B, is a repeat: printed once, played twice).
     a'8 a'8 c''2 a'4 |
     bf'8 bf'8 d''2 bf'4 |
     a'8 a'8 c''2 a'4 |
@@ -55,10 +56,13 @@ tune = {
     bf'8 bf'8 d''2 bf'4 |
     c''8 c''8 e''2 c''4 |
     <f' f''>1 | \break
-    f''2 f''4 f''4 |
-    e''4 d''4 c''2 |
-    d''4 e''8 d''8 c''2 |
-    d''4 e''8 d''8 c''2 | \break
+    \repeat volta 2 {
+      f''2 f''4 f''4 |
+      e''4 d''4 c''2 |
+      d''4 e''8 d''8 c''2 |
+      d''4 e''8 d''8 c''2 |
+    }
+    \break
     a'8 a'8 c''2 a'4 |
     bf'8 bf'8 d''2 bf'4 |
     a'8 a'8 c''2 a'4 |
