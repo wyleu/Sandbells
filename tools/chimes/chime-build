@@ -8,6 +8,8 @@ loaded with -dinclude-settings), renders the PDF pages to PNGs 1080 px tall
 with pdftoppm (the same as Sandbells does), reads the MIDI, and writes
 
     OUTDIR/<slug>/            tune.json, score.pdf, tune.midi, notemap.json,
+                              source.ly and the files it \\includes
+                              (e.g. bell-colours.ily),
                               pages/page-001.png ...  (overlay/ with --overlay)
     OUTDIR/<slug>.chime.zip   the same, for  manage.py chime_load <zip>
 
@@ -19,6 +21,11 @@ The house rule is one page per tune (PAGE_LIMIT).  If the PDF has more
 pages, a warning names the tune and the page count, and nothing is written
 (exit 3) unless --pages-ok is given.
 
+source.ly is the tune's .ly exactly as given, the master copy Sandbells keeps
+(its sha256 is in tune.json).  The local files it \\includes are copied next
+to it, so that folder builds on its own.  LilyPond's own files (english.ly,
+articulate.ly, ...) are not copied.
+
 No \\midi block in the tune: a MIDI file is made from the printed notes at
 --tempo (repeats then play once, as printed).
 
@@ -26,6 +33,7 @@ Needs: lilypond (2.24), pdftoppm (poppler-utils).  --overlay needs Pillow.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -69,6 +77,10 @@ OVERLAY_DOT_COLOUR = (230, 0, 0)
 OVERLAY_HEAD_COLOUR = (0, 90, 255)
 OVERLAY_LABEL_COLOUR = (0, 0, 0)
 OVERLAY_LABEL_OFFSET_PX = 11
+BUNDLE_LY = "source.ly"                          # bells/chimes.py LY_FILE
+INCLUDE_RE = re.compile(r'^[^%\n]*\\include\s+"([^"]+)"', re.M)
+INCLUDE_EXTENSIONS = (".ly", ".ily")             # bells/chimes.py LY_INCLUDE_EXTENSIONS
+HASH_CHUNK_BYTES = 64 * 1024
 TITLE_RE = re.compile(r'^\s*title\s*=\s*"([^"]*)"', re.M)
 
 
@@ -81,6 +93,41 @@ def slugify(text):
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     text = re.sub(r"[^\w\s-]", "", text).strip().lower()
     return re.sub(r"[-\s_]+", "-", text) or "tune"
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(HASH_CHUNK_BYTES), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def local_includes(ly):
+    """[(name, path)] of the local files the tune \\includes, nested ones too,
+    looked for next to the tune, then in this folder (as LilyPond does with
+    the -I paths run_lilypond gives).  A name LilyPond finds in its own
+    library (english.ly ...) is not local and is left out.  A local include
+    with a folder in its name stops the build: the bundle keeps the files
+    side by side."""
+    found, todo, seen = [], [ly], set()
+    while todo:
+        text = todo.pop(0).read_text(errors="replace")
+        for name in INCLUDE_RE.findall(text):
+            if name in seen:
+                continue
+            seen.add(name)
+            path = next((d / name for d in (ly.parent, HERE) if (d / name).is_file()), None)
+            if path is None:
+                continue                         # LilyPond's own
+            if name != Path(name).name or Path(name).suffix.lower() not in INCLUDE_EXTENSIONS:
+                fail('%s includes "%s": keep included .ly/.ily files in the same folder '
+                     'as the tune (no folder names)' % (ly.name, name))
+            if name == BUNDLE_LY:
+                fail('%s includes a file called %s; rename it' % (ly.name, BUNDLE_LY))
+            found.append((name, path.resolve()))
+            todo.append(path.resolve())
+    return found
 
 
 def png_size(path):
@@ -210,6 +257,7 @@ def main(argv=None):
                            ly.stem.replace("-", " ").replace("_", " "))
     slug = slugify(title)
     out_root = Path(args.out).resolve()
+    includes = local_includes(ly)
 
     with tempfile.TemporaryDirectory(prefix="chime-build-") as tmp:
         work = Path(tmp)
@@ -274,9 +322,14 @@ def main(argv=None):
         shutil.copy2(pdf, bundle / "score.pdf")
         (bundle / "tune.midi").write_bytes(midi_bytes)
         (bundle / "notemap.json").write_text(json.dumps(notemap, indent=1))
+        shutil.copyfile(ly, bundle / BUNDLE_LY)
+        for name, path in includes:
+            shutil.copyfile(path, bundle / name)
         meta = {"format": BUNDLE_FORMAT, "version": BUNDLE_VERSION, "title": title,
                 "slug": slug, "source": ly.name, "pdf": "score.pdf", "midi": "tune.midi",
                 "notemap": "notemap.json",
+                "ly": BUNDLE_LY, "ly_sha256": file_sha256(bundle / BUNDLE_LY),
+                "ly_includes": [name for name, _ in includes],
                 "pages": ["pages/" + p.name for p in pages],
                 "out_of_set": len(problems), "midi_origin": midi_note,
                 "lilypond": (log.splitlines() or [""])[0]}

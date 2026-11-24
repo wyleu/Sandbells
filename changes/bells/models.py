@@ -243,17 +243,41 @@ class ChimeTune(models.Model):
     bell_problems = models.TextField(
         blank=True, editable=False,
         help_text="Notes that are not on the 8 bells (from the note map or the MIDI)")
+    ly = models.FileField(
+        "LilyPond source", upload_to=chime_files.ly_upload_to,
+        storage=chime_files.chime_storage, blank=True, editable=False,
+        max_length=CHIME_FILE_NAME_MAX,
+        help_text="The tune's .ly from chime-build: the master copy the sheet, "
+                  "MIDI and note map are made from")
+    ly_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
 
     class Meta:
         ordering = ["order", "title"]
 
-    FILE_FIELDS = ("source", "midi", "notemap")
+    FILE_FIELDS = ("source", "midi", "notemap", "ly")
 
     def __str__(self):
         return self.title
 
     def pages_dir(self) -> Path:
         return chime_files.chimes_root() / chime_files.PAGES_DIR / str(self.pk)
+
+    def ly_dir(self) -> "Path | None":
+        """The folder holding the .ly and the files it includes, or None."""
+        if not self.ly:
+            return None
+        return chime_files.chimes_root() / Path(self.ly.name).parent
+
+    def ly_files(self) -> list[str]:
+        """Names in the .ly folder: source.ly first, then its includes."""
+        folder = self.ly_dir()
+        if folder is None or not folder.is_dir():
+            return []
+        main = Path(self.ly.name).name
+        names = sorted(p.name for p in folder.iterdir()
+                       if p.is_file() and p.name != main
+                       and chime_files.ly_include_name_ok(p.name))
+        return ([main] if (folder / main).is_file() else []) + names
 
     def _unique_slug(self) -> str:
         base = slugify(self.title)[:CHIME_SLUG_MAX] or CHIME_SLUG_FALLBACK
@@ -274,6 +298,7 @@ class ChimeTune(models.Model):
             old_files = (ChimeTune.objects.filter(pk=self.pk)
                          .values(*self.FILE_FIELDS).first()) or {}
         self.bell_problems = self.check_bells()
+        self.ly_sha256 = self.ly_hash()
         super().save(*args, **kwargs)
         for name in self.FILE_FIELDS:
             old = old_files.get(name)
@@ -281,6 +306,15 @@ class ChimeTune(models.Model):
                 chime_files.chime_storage.delete(old)
         if render:
             self.render_pages()
+
+    def ly_hash(self) -> str:
+        """sha256 of the stored .ly, or '' (none, or not readable)."""
+        if not self.ly:
+            return ""
+        try:
+            return chime_files.file_sha256(Path(self.ly.path))
+        except OSError:
+            return ""
 
     def notemap_data(self):
         """The note map as a dict, or None (no note map, or unreadable)."""
@@ -372,6 +406,9 @@ def _chime_tune_deleted(sender, instance, **kwargs):
             chime_files.chime_storage.delete(f.name)
     if instance.pk is not None:
         shutil.rmtree(instance.pages_dir(), ignore_errors=True)
+    if instance.ly:                     # the folder, with the files it includes
+        shutil.rmtree(chime_files.chimes_root() / Path(instance.ly.name).parent,
+                      ignore_errors=True)
 
 
 CHIME_PORT_MAX = 100

@@ -3,6 +3,9 @@ fitted to the screen.  The page images are made once at upload
 (bells/chimes.py); these views only pick and send them."""
 
 import json
+from pathlib import Path
+
+from django.contrib.admin.views.decorators import staff_member_required
 
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -20,6 +23,7 @@ FIRST_PAGE = 1
 PAGE_PLACEHOLDER = 999999          # replaced by the page number in chime_player.js
 STATE_POLL_MS = 1000               # how often the page asks whether the player runs
 BELL_PROBLEMS_SHOWN = 20          # in the warning's tooltip; the admin lists more
+LY_CONTENT_TYPE = "text/plain; charset=utf-8"   # a .ly is plain text
 DOT_TICK_MS = 50                   # how often the dot moves (from the clock, not the poll)
 
 
@@ -111,6 +115,19 @@ def chime_image(request, slug, page):
     response = FileResponse(p.image.open("rb"), content_type="image/png")
     patch_cache_control(response, public=True, max_age=chime_files.IMAGE_CACHE_SECONDS)
     return response
+
+
+@staff_member_required
+def chime_ly_file(request, slug, name):
+    """The tune's LilyPond source, or a file it includes, as a download (the
+    admin's link).  Only files in the tune's own ly/ folder."""
+    tune = get_object_or_404(ChimeTune, slug=slug)
+    if name not in tune.ly_files():
+        raise Http404("no such LilyPond file for this tune")
+    path = tune.ly_dir() / name
+    download = "%s.ly" % tune.slug if name == Path(tune.ly.name).name else name
+    return FileResponse(open(path, "rb"), as_attachment=True, filename=download,
+                        content_type=LY_CONTENT_TYPE)
 
 
 # ---------------------------------------------------------------------------

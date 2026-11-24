@@ -751,6 +751,126 @@ class ChimeBundleLoadTests(ChimesRootMixin, TestCase):
             call_command("chime_load", str(self.tmp / "x"), stdout=io.StringIO())
 
 
+LY_TEXT = '\\version "2.24.0"\n\\include "bell-colours.ily"\n{ f\'\' }\n'
+ILY_TEXT = "% colours\n"
+
+
+def add_ly(folder: Path, text=LY_TEXT, sha=None, includes=("bell-colours.ily",)):
+    """Give a make_bundle folder its source.ly (and include), as chime-build does."""
+    (folder / "source.ly").write_text(text)
+    for name in includes:
+        (folder / name).write_text(ILY_TEXT)
+    meta = json.loads((folder / "tune.json").read_text())
+    meta.update({"ly": "source.ly", "ly_includes": list(includes),
+                 "ly_sha256": sha or chime_files.file_sha256(folder / "source.ly")})
+    (folder / "tune.json").write_text(json.dumps(meta))
+    return folder
+
+
+@needs_poppler
+class ChimeBundleLyTests(ChimesRootMixin, TestCase):
+    """The bundle's source.ly is the tune's master copy, kept in Django."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="chime-bundle-ly-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_source_ly_and_include_are_stored(self):
+        out = io.StringIO()
+        call_command("chime_load", str(add_ly(make_bundle(self.tmp / "b"))), stdout=out)
+        t = ChimeTune.objects.get()
+        self.assertEqual(t.ly.name, "%s/%s/source.ly" % (chime_files.LY_DIR, t.slug))
+        self.assertEqual(Path(t.ly.path).read_text(), LY_TEXT)
+        self.assertEqual(t.ly_sha256, chime_files.file_sha256(Path(t.ly.path)))
+        self.assertEqual(t.ly_files(), ["source.ly", "bell-colours.ily"])
+        self.assertEqual((t.ly_dir() / "bell-colours.ily").read_text(), ILY_TEXT)
+        self.assertIn("LilyPond source", out.getvalue())
+        self.assertNotIn("WARNING", out.getvalue())
+
+    def test_reload_keeps_one_copy_and_takes_a_changed_ly(self):
+        folder = add_ly(make_bundle(self.tmp / "b"))
+        call_command("chime_load", str(folder), stdout=io.StringIO())
+        call_command("chime_load", str(folder), stdout=io.StringIO())
+        changed = LY_TEXT + "% edited\n"
+        add_ly(folder, text=changed)
+        call_command("chime_load", str(folder), stdout=io.StringIO())
+        t = ChimeTune.objects.get()
+        self.assertEqual(Path(t.ly.path).read_text(), changed)
+        self.assertEqual(sorted(p.name for p in t.ly_dir().iterdir()),
+                         ["bell-colours.ily", "source.ly"])
+
+    def test_bundle_without_ly_loads_with_a_warning(self):
+        out = io.StringIO()
+        call_command("chime_load", str(make_bundle(self.tmp / "b")), stdout=out)
+        t = ChimeTune.objects.get()
+        self.assertFalse(t.ly)
+        self.assertEqual(t.ly_sha256, "")
+        self.assertEqual(t.page_count, 1)
+        self.assertIn("WARNING", out.getvalue())
+        self.assertIn("no source.ly", out.getvalue())
+
+    def test_wrong_sha_stops(self):
+        folder = add_ly(make_bundle(self.tmp / "b"), sha="0" * 64)
+        with self.assertRaisesRegex(CommandError, "sha256"):
+            call_command("chime_load", str(folder), stdout=io.StringIO())
+
+    def test_missing_include_warns(self):
+        folder = add_ly(make_bundle(self.tmp / "b"))
+        (folder / "bell-colours.ily").unlink()
+        out = io.StringIO()
+        call_command("chime_load", str(folder), stdout=out)
+        self.assertIn("bell-colours.ily is missing", out.getvalue())
+        self.assertEqual(ChimeTune.objects.get().ly_files(), ["source.ly"])
+
+    def test_include_names_with_folders_are_ignored(self):
+        folder = add_ly(make_bundle(self.tmp / "b"), includes=())
+        meta = json.loads((folder / "tune.json").read_text())
+        meta["ly_includes"] = ["../evil.ily"]
+        (folder / "tune.json").write_text(json.dumps(meta))
+        out = io.StringIO()
+        call_command("chime_load", str(folder), stdout=out)
+        self.assertIn("missing", out.getvalue())
+        self.assertFalse((Path(self.root) / chime_files.LY_DIR / "evil.ily").exists())
+
+    def test_deleting_the_tune_removes_its_ly_folder(self):
+        call_command("chime_load", str(add_ly(make_bundle(self.tmp / "b"))),
+                     stdout=io.StringIO())
+        t = ChimeTune.objects.get()
+        folder = t.ly_dir()
+        t.delete()
+        self.assertFalse(folder.exists())
+
+    def test_admin_links_and_downloads_the_ly(self):
+        from django.contrib.auth.models import User
+        call_command("chime_load", str(add_ly(make_bundle(self.tmp / "b"))),
+                     stdout=io.StringIO())
+        t = ChimeTune.objects.get()
+        url = reverse("chime_ly_file", args=[t.slug, "source.ly"])
+        self.assertEqual(self.client.get(url).status_code, 302)    # staff only
+        User.objects.create_superuser("admin", "a@example.invalid", "pw-for-tests-only")
+        self.client.login(username="admin", password="pw-for-tests-only")
+        r = self.client.get(reverse("admin:bells_chimetune_change", args=[t.pk]))
+        self.assertContains(r, url)
+        self.assertContains(r, "Download %s.ly" % t.slug)
+        self.assertContains(r, "Download bell-colours.ily")
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(b"".join(r.streaming_content).decode(), LY_TEXT)
+        self.assertIn('filename="%s.ly"' % t.slug, r["Content-Disposition"])
+        self.assertEqual(self.client.get(
+            reverse("chime_ly_file", args=[t.slug, "notes.txt"])).status_code, 404)
+
+    def test_admin_without_ly_says_none_yet(self):
+        from django.contrib.auth.models import User
+        call_command("chime_load", str(make_bundle(self.tmp / "b")), stdout=io.StringIO())
+        User.objects.create_superuser("admin", "a@example.invalid", "pw-for-tests-only")
+        self.client.login(username="admin", password="pw-for-tests-only")
+        r = self.client.get(reverse("admin:bells_chimetune_change",
+                                    args=[ChimeTune.objects.get().pk]))
+        self.assertContains(r, "none yet")
+
+
 @needs_poppler
 class ChimePlayerViewTests(ChimesRootMixin, TestCase):
     def setUp(self):

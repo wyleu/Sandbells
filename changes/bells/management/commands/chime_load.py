@@ -7,9 +7,13 @@ file changes nothing.
 
 FILE may also be a chime-build bundle (tools/chimes/chime-build): its folder
 or its .chime.zip.  The bundle's score.pdf becomes the sheet, and its MIDI
-and note map make Play and the dot work."""
+and note map make Play and the dot work.  Its source.ly (the tune's LilyPond
+master copy) and the files that includes, such as bell-colours.ily, are kept
+too, in the tune's ly/ folder.  An older bundle without source.ly still
+loads; a warning says so."""
 
 import json
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -29,6 +33,9 @@ PDFINFO_TITLE_KEY = "Title:"
 BUNDLE_META = "tune.json"
 BUNDLE_FORMAT = "sandbells-chime-bundle"
 BUNDLE_ZIP_SUFFIX = ".zip"
+BUNDLE_LY_KEY = "ly"                    # tune.json: "ly": "source.ly"
+BUNDLE_LY_SHA_KEY = "ly_sha256"
+BUNDLE_LY_INCLUDES_KEY = "ly_includes"  # tune.json: ["bell-colours.ily", ...]
 
 
 def pdf_title(path: Path) -> str:
@@ -140,14 +147,72 @@ class Command(BaseCommand):
             with open(f, "rb") as fh:
                 getattr(tune, field).save("%s-%s" % (slug, f.name) if slug else f.name,
                                           File(fh), save=False)
+        ly_path, includes = self._bundle_ly(folder, meta)
+        old_ly_dir = tune.ly_dir()
+        if ly_path:
+            tune.slug = tune.slug or tune._unique_slug()   # the ly/<slug>/ folder
+            self._store_ly(tune, ly_path)
         try:
             tune.save()
         except chime_files.ChimeRenderError as e:
             raise CommandError(str(e))
-        self.stdout.write("%s %s from bundle: %d page(s), MIDI and note map, /chimes/%s/"
+        if ly_path:
+            self._store_includes(tune, includes)
+            if old_ly_dir and old_ly_dir != tune.ly_dir():
+                shutil.rmtree(old_ly_dir, ignore_errors=True)
+        self.stdout.write("%s %s from bundle: %d page(s), MIDI and note map%s, /chimes/%s/"
                           % ("added" if created else "updated", tune.title,
-                             tune.page_count, tune.slug))
+                             tune.page_count,
+                             ", LilyPond source" if ly_path else "", tune.slug))
         if tune.bell_problems:
             lines = tune.bell_problems.splitlines()
             self.stdout.write("WARNING: %d note(s) are not on the 8 bells, e.g. %s"
                               % (len(lines), lines[0]))
+
+    def _bundle_ly(self, folder, meta):
+        """(path of the bundle's source.ly, [(name, path) of its includes]),
+        or (None, []) with a warning when the bundle has no source.ly."""
+        name = meta.get(BUNDLE_LY_KEY) or ""
+        path = folder / name if name else None
+        if not (path and chime_files.ly_include_name_ok(name) and path.is_file()):
+            self.stdout.write("WARNING: %s has no source.ly (made before chime-build "
+                              "kept the LilyPond source); the sheet, MIDI and note map "
+                              "are loaded, the .ly is not." % folder.name)
+            return None, []
+        want = meta.get(BUNDLE_LY_SHA_KEY) or ""
+        got = chime_files.file_sha256(path)
+        if want and want != got:
+            raise CommandError("%s: %s does not match its sha256 in %s; rebuild the "
+                               "bundle with chime-build" % (folder.name, name, BUNDLE_META))
+        includes = []
+        for inc in meta.get(BUNDLE_LY_INCLUDES_KEY) or []:
+            inc_path = folder / str(inc)
+            if not chime_files.ly_include_name_ok(str(inc)) or not inc_path.is_file():
+                self.stdout.write("WARNING: %s: the included file %s is missing; "
+                                  "the .ly is kept without it." % (folder.name, inc))
+                continue
+            includes.append((str(inc), inc_path))
+        return path, includes
+
+    def _store_ly(self, tune, path):
+        """Put the bundle's .ly in the tune (unchanged: left as it is)."""
+        sha = chime_files.file_sha256(path)
+        storage = chime_files.chime_storage
+        if tune.ly and sha == tune.ly_sha256 and storage.exists(tune.ly.name):
+            return
+        target = chime_files.ly_upload_to(tune, chime_files.LY_FILE)
+        if storage.exists(target):          # keep the plain name, no _abc123 copies
+            storage.delete(target)
+        with open(path, "rb") as fh:
+            tune.ly.save(chime_files.LY_FILE, File(fh), save=False)
+
+    def _store_includes(self, tune, includes):
+        """Copy the included files next to the .ly; drop ones no longer used."""
+        folder = tune.ly_dir()
+        main = Path(tune.ly.name).name
+        keep = {name for name, _ in includes}
+        for old in folder.iterdir():
+            if old.is_file() and old.name != main and old.name not in keep:
+                old.unlink()
+        for name, src in includes:
+            shutil.copyfile(src, folder / name)

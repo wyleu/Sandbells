@@ -39,6 +39,11 @@ SOURCES_DIR = "sources"                          # uploaded PDFs / images
 PAGES_DIR = "pages"                              # generated PNGs, one folder per tune
 MIDI_DIR = "midi"                                # optional MIDI per tune (Play)
 NOTEMAP_DIR = "notemaps"                         # optional note map per tune (the dot)
+LY_DIR = "ly"                                    # the LilyPond source, one folder per tune
+LY_FILE = "source.ly"                            # the tune's own .ly in that folder
+LY_EXTENSIONS = (".ly",)
+LY_INCLUDE_EXTENSIONS = (".ly", ".ily")          # files a tune may \include
+LY_FOLDER_FALLBACK = "tune"                      # a tune with no slug yet
 MIDI_EXTENSIONS = (".mid", ".midi")
 NOTEMAP_EXTENSIONS = (".json",)
 PAGE_IMAGE_FORMAT = "png"
@@ -96,6 +101,19 @@ class ChimeStorage(FileSystemStorage):
 
 
 chime_storage = ChimeStorage()
+
+
+def ly_upload_to(instance, filename) -> str:
+    """ly/<slug>/<filename>: the tune's LilyPond source and the files it
+    includes sit together, so the folder builds on its own."""
+    folder = getattr(instance, "slug", "") or LY_FOLDER_FALLBACK
+    return "%s/%s/%s" % (LY_DIR, folder, Path(filename).name)
+
+
+def ly_include_name_ok(name: str) -> bool:
+    """A plain file name (no folders, no ..) ending .ly or .ily."""
+    return (bool(name) and name == Path(name).name and not name.startswith(".")
+            and Path(name).suffix.lower() in LY_INCLUDE_EXTENSIONS)
 
 
 def source_kind(name: str) -> str:

@@ -45,10 +45,12 @@ admin.site.register( ChangeItem, ChangeItemAdmin)
 
 # Chimes: handbell tune sheets.  Upload a PDF or an image; the page images are
 # made on save (bells/chimes.py).
+from pathlib import Path
+
 from django import forms
 from django.contrib import messages
 from django.urls import reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 
 from . import chimes as chime_files
 from . import chime_midi, chime_notemap
@@ -136,7 +138,7 @@ class ChimeTuneAdmin(admin.ModelAdmin):
     list_filter = ["enable"]
     search_fields = ["title", "notes"]
     readonly_fields = ("page_count", "rendered", "render_error", "source_sha256",
-                       "bell_warning")
+                       "bell_warning", "lilypond_source", "ly_sha256")
 
     @admin.display(description="8 bells", boolean=True)
     def on_the_bells(self, tune):
@@ -154,6 +156,22 @@ class ChimeTuneAdmin(admin.ModelAdmin):
             'rearrange the tune.</strong><br><pre>{}</pre>',
             len(lines), "\n".join(lines[:BELL_WARNING_MAX_LINES])
             + ("\n..." if len(lines) > BELL_WARNING_MAX_LINES else ""))
+
+    @admin.display(description="LilyPond source")
+    def lilypond_source(self, tune):
+        """Plain download links: the .ly (the master copy), then what it includes."""
+        names = tune.ly_files()
+        if not names:
+            return "none yet (load a bundle made by chime-build)"
+        main = Path(tune.ly.name).name
+        links = format_html_join(
+            format_html("<br>"), '<a href="{}" download>Download {}</a>',
+            ((reverse("chime_ly_file", args=[tune.slug, n]),
+              "%s.ly" % tune.slug if n == main else n) for n in names))
+        if len(names) > 1:
+            return format_html("{}<br><small>Keep the included files next to the .ly "
+                               "when you open it in Frescobaldi.</small>", links)
+        return links
 
     def save_model(self, request, obj, form, change):
         try:
