@@ -1,0 +1,1021 @@
+#!/usr/bin/env python3
+"""ly2chime -- a plain LilyPond tune (.ly) -> a coloured Sandbells chime sheet
+(.ly with bell colours, bell numbers and the one-page layout) -> chime-build
+bundle (.chime.zip) for  manage.py chime_load.
+
+    ly2chime TUNE.ly [--title "Little Donkey"] [--slug little-donkey] [--tempo 70]
+             [-o OUTDIR] [--ly-out FILE] [--music NAME]
+             [--check-only | --no-build] [--allow] [--pages-ok] [--force]
+             [--lilypond-bin DIR] [--chime-build PATH]
+
+What it accepts (the "minimal .ly"; see docs/chimes-ly2chime.md):
+    \\version "2.24.0"                       (optional; 2.24 or older)
+    \\language "english"                     (optional; english note names: bf, fs)
+    \\header { title = "Little Donkey" }     (optional; or use --title)
+    melody = { \\key f \\major \\time 4/4  a'8 a' c''2 a'4 | ... }
+The music is one voice: notes, chords <f' f''>, ties, rests, \\relative,
+\\transpose, \\repeat volta / unfold, \\alternative, \\time, \\key, \\tempo.
+A single music expression with no name ({ ... } or \\relative c'' { ... })
+is taken as the melody too.  The music variable is the one called melody,
+else tune, else the one the file's own \\score uses, else the only one;
+--music NAME picks another.
+
+An already decorated file (zss2chime / zss2ly output, a hand-made sheet such
+as boars-head-carol.ly, or ly2chime's own output) is accepted: its \\score,
+\\paper, \\layout, page size, colour code and bell-number words are left out
+(listed plainly), and only the music and the header are kept.
+
+Steps:
+  1. Checks it is a LilyPond file this LilyPond (2.24) can read: errors and
+     bar-check warnings are shown with their line numbers.  Stops on errors.
+  2. Checks every note is one of the 8 bells (F5=1 E5=2 D5=3 C5=4 Bb4=5 A4=6
+     G4=7 F4=8), as chime-build does, with the line of each note that is not.
+  3. Writes the coloured sheet: the front-page bell colours (bell-colours.ily),
+     the bell number above each note (worked out by LilyPond from the notes,
+     so they stay right when the notes are edited), A4 landscape, staff size
+     48, one page, tagline Sandbells, and the Sandchime marker at the top.
+     Default place: tools/chimes/tunes/ly/<slug>.ly.
+  4. Runs chime-build on it: OUTDIR/<slug>.chime.zip (one-page check too).
+
+Exit codes (the same as chime-build):
+  0  done
+  1  failed: not a LilyPond file this LilyPond can read, LilyPond errors, no
+     music found, \\version newer than this LilyPond, or the sheet would
+     overwrite a file edited by hand (use --force)
+  2  notes not on the 8 bells (nothing written; --allow builds anyway)
+  3  more than one page (from chime-build; --pages-ok builds anyway)
+
+Python 3 standard library only.  Needs lilypond 2.24 and, to build, pdftoppm.
+"""
+
+import argparse
+import datetime
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "changes" / "bells"))
+
+import chime_marker                              # noqa: E402
+import zss2ly                                    # noqa: E402
+
+TOOL = "tools/chimes/ly2chime"
+TOOL_VERSION = 1
+EXIT_OK = 0
+EXIT_FAILED = 1                                  # chime-build EXIT_FAILED
+EXIT_OUT_OF_SET = 2                              # chime-build EXIT_OUT_OF_SET
+EXIT_TOO_MANY_PAGES = 3                          # chime-build EXIT_TOO_MANY_PAGES
+DEFAULT_TEMPO_BPM = 100                          # chime-build DEFAULT_TEMPO_BPM
+SUPPORTED_SERIES = (2, 24)                       # LilyPond the house tunes are built with
+TUNES_LY = HERE / "tunes" / "ly"
+COLOURS_ILY = "bell-colours.ily"
+DEFAULT_OUT = Path.home() / "chime-bundles"
+LILYPOND_TIMEOUT_S = 600                         # chime-build LILYPOND_TIMEOUT_S
+REPORT_MAX_LINES = 40                            # chime-build REPORT_MAX_LINES
+MELODY = "melody"                                # name given to unnamed music
+OUR_TUNE = "bellTune"                            # ly2chime's own wrapper variable
+OUR_FUNCTION = "bellNumbers"
+OUR_NAMES = (OUR_TUNE, OUR_FUNCTION, "bellEnd")   # made again on every run
+MUSIC_NAME_PREFERENCE = (MELODY, "tune")
+NOTE_LOG_TAG = "LY2CHIME-NOTE"
+LILY_OCTAVE_0 = 4                                # LilyPond octave 0 = C4..B4
+DATE_FORMAT = "%Y-%m-%d %H:%M %Z"
+STEP_NAMES = "CDEFGAB"
+ALTERATION_SIGNS = {-1.0: "bb", -0.5: "b", 0.0: "", 0.5: "#", 1.0: "##"}
+BELLS = zss2ly.BELLS                             # MIDI -> bell number, F5=1 .. F4=8
+# The 8 bells as LilyPond spells them for bell-colours.ily: (octave, step, alteration)
+BELL_SPELLINGS = {77: (1, 3, 0.0), 76: (1, 2, 0.0), 74: (1, 1, 0.0), 72: (1, 0, 0.0),
+                  70: (0, 6, -0.5), 69: (0, 5, 0.0), 67: (0, 4, 0.0), 65: (0, 3, 0.0)}
+
+# Top-level commands that are decoration (left out) or kept as they are.
+DECORATION_BLOCKS = ("score", "book", "bookpart", "paper", "layout", "midi")
+SIMPLE_KEPT = ("version", "language", "include")
+NOT_MUSIC_VALUES = ("markup", "markuplist", "lyricmode", "lyrics", "lyricsto",
+                    "addlyrics", "chordmode", "chords", "figuremode", "figures",
+                    "drummode", "drums", "header", "paper", "layout", "midi")
+COLOUR_SCHEME_RE = re.compile(
+    r"^#\s*\(\s*(define\s+\(?\s*(color-mapping|pitch-to-color|color-notehead|sandchime-)"
+    r"|set-global-staff-size|set-default-paper-size)")
+COLOUR_OVERRIDE_RE = re.compile(
+    r"\\override\s+(?:Voice\.)?NoteHead\.color\s*=\s*#\s*color-notehead")
+ASSIGN_RE = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)\s*=(?!=)")
+COMMAND_RE = re.compile(r"\\([A-Za-z]+(?:[-][A-Za-z]+)*)")
+WORD_RE = re.compile(r"[^\s{}<>\"%#\\=]+")
+VERSION_RE = re.compile(r'"\s*(\d+)\.(\d+)(?:\.(\d+))?\s*"')
+LILY_VERSION_RE = re.compile(r"GNU LilyPond (\d+)\.(\d+)\.(\d+)")
+TITLE_FIELD_RE = re.compile(r'(?<![A-Za-z-])title\s*=\s*"((?:[^"\\]|\\.)*)"')
+TAGLINE_FIELD_RE = re.compile(r'(?<![A-Za-z-])tagline\s*=\s*(?:"(?:[^"\\]|\\.)*"|##[tf]|\\markup\s*\{[^}]*\})')
+MIDI_TEMPO_RE = re.compile(r"\\tempo\s*(?:\"[^\"]*\"\s*)?4\s*=\s*(\d+)")
+MESSAGE_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<kind>fatal error|error|warning|programming error): (?P<msg>.*)$")
+
+# LilyPond's words -> plain words (shown first; LilyPond's own follow).
+PLAIN_MESSAGES = (
+    ("unexpected end of input", "the file ends before every { has its }"),
+    ("unexpected '}'", "a } that closes nothing, or something before it is unfinished"),
+    ("unexpected NOTENAME_PITCH", "a note outside the music's { }: a } too many before it?"),
+    ("unknown escaped string", "a \\command LilyPond does not know (check the spelling)"),
+    ("not a note name", "a word LilyPond does not know as a note name (english names: bf, fs, ...)"),
+    ("barcheck failed", "a bar check | is not on a bar line: the notes before it add up "
+                        "to more or less than a bar"),
+    ("unterminated string", "a \" with no closing \""),
+    ("Unbound variable", "a name that is not defined"),
+    ("unknown command", "a \\command LilyPond does not know (check the spelling)"),
+    ("Guile signaled an error", "a #( ... ) Scheme expression has a mistake"),
+    ("Not a note name", "a word LilyPond does not know as a note name"),
+)
+
+# Scheme shared by the check file and the sheet: which syllable each printed
+# note gets from \lyricsto (ties and grace notes take none, \repeat unfold
+# repeats), and the bell numbers as lyrics.  By MIDI pitch, like chime-build.
+NUMBERS_SCHEME = r"""% Bell numbers above the notes, worked out from the notes themselves
+% (written by tools/chimes/ly2chime): one number per printed note or chord,
+% the way \lyricsto counts them (no number on a tied note or a grace note;
+% \repeat unfold counts each time; a chord shows e.g. 1/8).
+#(define sandchime-bell-of-midi
+   '((77 . 1) (76 . 2) (74 . 3) (72 . 4) (70 . 5) (69 . 6) (67 . 7) (65 . 8)))
+#(define (sandchime-midi p) (+ 60 (ly:pitch-semitones p)))
+#(define (sandchime-tied? m)
+   (any (lambda (a) (music-is-of-type? a 'tie-event))
+        (append (ly:music-property m 'articulations)
+                (if (music-is-of-type? m 'event-chord)
+                    (ly:music-property m 'elements) '()))))
+#(define (sandchime-label notes)
+   (string-join
+    (map (lambda (m)
+           (let ((b (assv m sandchime-bell-of-midi)))
+             (if b (number->string (cdr b)) (format #f "?~a" m))))
+         (sort (delete-duplicates
+                (map (lambda (n) (sandchime-midi (ly:music-property n 'pitch))) notes))
+               >))
+    "/"))
+#(define (sandchime-walk music on-notes grace?)
+   (define (walk m)
+     (let ((name (ly:music-property m 'name)))
+       (cond
+        ((and (eq? name 'GraceMusic) (not grace?)) #f)
+        ((music-is-of-type? m 'event-chord)
+         (let ((notes (filter (lambda (e) (music-is-of-type? e 'note-event))
+                              (ly:music-property m 'elements))))
+           (on-notes notes m)))
+        ((music-is-of-type? m 'note-event) (on-notes (list m) m))
+        ((or (music-is-of-type? m 'rest-event)
+             (music-is-of-type? m 'multi-measure-rest))
+         (on-notes '() m))
+        ((eq? name 'UnfoldedRepeatedMusic)
+         (let ((e (ly:music-property m 'element)))
+           (do ((i 0 (1+ i))) ((>= i (ly:music-property m 'repeat-count)))
+             (if (ly:music? e) (walk e)))
+           (for-each walk (ly:music-property m 'elements))))
+        (else
+         (let ((e (ly:music-property m 'element)))
+           (if (ly:music? e) (walk e))
+           (for-each walk (ly:music-property m 'elements)))))))
+   (walk (expand-repeat-chords! (list 'rhythmic-event) (ly:music-deep-copy music))))
+#(define (sandchime-syllables music)
+   (let ((out '()) (tied #f))
+     (sandchime-walk
+      music
+      (lambda (notes m)
+        (if (pair? notes)
+            (begin
+              (if (not tied) (set! out (cons notes out)))
+              (set! tied (or (sandchime-tied? m) (any sandchime-tied? notes))))
+            (set! tied #f)))
+      #f)
+     (reverse out)))
+% The final bar line |. unless the tune already ends on a repeat sign :|.
+% (a \repeat volta with no \alternative) or with its own \bar.
+#(define (sandchime-last m)
+   (let ((es (filter (lambda (x) (not (eq? (ly:music-property x 'name) 'BarCheck)))
+                     (ly:music-property m 'elements)))
+         (e (ly:music-property m 'element)))
+     (cond
+      ((music-is-of-type? m 'repeated-music) m)
+      ((and (memq (ly:music-property m 'name) '(SequentialMusic)) (pair? es))
+       (sandchime-last (last es)))
+      ((ly:music? e) (sandchime-last e))
+      (else m))))
+#(define (sandchime-ends-on-repeat-sign? m)
+   ;; a \repeat volta with no \alternative ends on :|. (keep it)
+   (and (eq? (ly:music-property m 'name) 'VoltaRepeatedMusic)
+        (null? (ly:music-property m 'elements))
+        (let ((body (ly:music-property m 'element)))
+          (not (and (ly:music? body)
+                    (eq? (ly:music-property (sandchime-last body) 'name)
+                         'SequentialAlternativeMusic))))))
+bellEnd =
+#(define-music-function (music) (ly:music?)
+   (let ((m (sandchime-last music)))
+     (if (or (sandchime-ends-on-repeat-sign? m)
+             (eq? (ly:music-property m 'name) 'BarEvent)
+             (and (eq? (ly:music-property m 'name) 'ContextSpeccedMusic)
+                  (let ((x (ly:music-property m 'element)))
+                    (and (ly:music? x)
+                         (eq? (ly:music-property x 'symbol) 'whichBar)))))
+         (make-music 'SequentialMusic)
+         #{ \bar "|." #})))
+bellNumbers =
+#(define-music-function (music) (ly:music?)
+   (make-sequential-music
+    (map (lambda (notes)
+           (make-music 'LyricEvent 'text (sandchime-label notes)
+                       'duration (ly:make-duration 2)))
+         (sandchime-syllables music))))
+"""
+
+# Only in the check file: one log line per note (grace and tied notes too).
+REPORT_SCHEME = r"""#(define (ly2chime-report music)
+   (sandchime-walk
+    music
+    (lambda (notes m)
+      (for-each
+       (lambda (n)
+         (let* ((p (ly:music-property n 'pitch))
+                (o (ly:music-property n 'origin))
+                (where (if (ly:input-location? o)
+                           (ly:input-file-line-char-column o) '("?" 0 0 0))))
+           (ly:message "@TAG@\t~a\t~a\t~a\t~a\t~a\t~a\t~a"
+                       (sandchime-midi p) (ly:pitch-octave p) (ly:pitch-notename p)
+                       (exact->inexact (ly:pitch-alteration p))
+                       (car where) (cadr where) (cadddr where))))
+       notes))
+    #t))
+""".replace("@TAG@", NOTE_LOG_TAG)
+
+
+class LyShapeError(Exception):
+    """The file's layout is not one ly2chime can read (plain message)."""
+
+
+def fail(msg, code=EXIT_FAILED):
+    print("ly2chime: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def slugify(text):
+    """The same slug chime-build makes from a title."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^\w\s-]", "", text).strip().lower()
+    return re.sub(r"[-\s_]+", "-", text) or "tune"
+
+
+def line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+# --------------------------------------------------------------- reading .ly
+class Scanner:
+    """Splits a .ly into its top-level items, knowing about comments, strings,
+    Scheme (#...) and nested { } / << >>.  Not a LilyPond parser: LilyPond
+    itself checks the music (step 1)."""
+
+    def __init__(self, text):
+        self.t = text
+        self.n = len(text)
+
+    def err(self, pos, msg):
+        raise LyShapeError("line %d: %s" % (line_of(self.t, pos), msg))
+
+    def skip_ws(self, i):
+        t, n = self.t, self.n
+        while i < n:
+            if t[i].isspace():
+                i += 1
+            elif t.startswith("%{", i):
+                j = t.find("%}", i + 2)
+                if j < 0:
+                    self.err(i, "a %{ comment is never closed with %}")
+                i = j + 2
+            elif t[i] == "%":
+                j = t.find("\n", i)
+                i = n if j < 0 else j + 1
+            else:
+                break
+        return i
+
+    def string_end(self, i):
+        t, n = self.t, self.n
+        j = i + 1
+        while j < n:
+            if t[j] == "\\":
+                j += 2
+                continue
+            if t[j] == '"':
+                return j + 1
+            j += 1
+        self.err(i, 'a " with no closing "')
+
+    def scheme_end(self, i):
+        """i at '#'. End of the Scheme expression (or #{ ... #} block)."""
+        t, n = self.t, self.n
+        j = i + 1
+        if j < n and t[j] == "#":                # ##t ##f
+            j += 1
+        if t.startswith("{", j):                 # #{ lilypond #}
+            k = t.find("#}", j)
+            if k < 0:
+                self.err(i, "a #{ is never closed with #}")
+            return k + 2
+        while j < n and t[j] in "'`,":
+            j += 1
+        if j < n and t[j] == "(":
+            depth = 0
+            while j < n:
+                c = t[j]
+                if c == '"':
+                    j = self.string_end(j)
+                    continue
+                if c == ";":
+                    k = t.find("\n", j)
+                    j = n if k < 0 else k
+                    continue
+                if t.startswith("#{", j):
+                    k = t.find("#}", j)
+                    if k < 0:
+                        self.err(j, "a #{ is never closed with #}")
+                    j = k + 2
+                    continue
+                if t.startswith("#\\", j):       # character literal #\(
+                    j += 3
+                    continue
+                if c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return j + 1
+                j += 1
+            self.err(i, "a #( has no closing )")
+        if j < n and t[j] == '"':
+            return self.string_end(j)
+        while j < n and not t[j].isspace() and t[j] not in "{}<>\"%":
+            j += 1
+        return j
+
+    def group_end(self, i):
+        """i at '{' or '<<'.  End of the balanced group."""
+        t, n = self.t, self.n
+        stack = []
+        j = i
+        while j < n:
+            j2 = self.skip_ws(j)
+            if j2 != j:
+                j = j2
+                continue
+            c = t[j]
+            if c == '"':
+                j = self.string_end(j)
+                continue
+            if c == "#":
+                j = self.scheme_end(j)
+                continue
+            if c == "\\":                        # \< \> \! hairpins, \\ voices, commands
+                j += 2
+                continue
+            if c == "{":
+                stack.append("}")
+                j += 1
+            elif t.startswith("<<", j):
+                stack.append(">>")
+                j += 2
+            elif c == "}" or t.startswith(">>", j):
+                close = "}" if c == "}" else ">>"
+                if not stack or stack[-1] != close:
+                    self.err(j, "%s does not match what was opened (check { } and << >>)" % close)
+                stack.pop()
+                j += len(close)
+                if not stack:
+                    return j
+            else:
+                j += 1
+        self.err(i, "a %s is never closed" % ("{" if t[i] == "{" else "<<"))
+
+    def value_end(self, i):
+        """End of a value after 'name =' (or of bare music at the top)."""
+        t, n = self.t, self.n
+        j = self.skip_ws(i)
+        start = j
+        while j < n:
+            j = self.skip_ws(j)
+            if j >= n:
+                break
+            c = t[j]
+            if c == "{" or t.startswith("<<", j):
+                return self.group_end(j)
+            if c == '"':
+                return self.string_end(j)
+            if c == "#":
+                end = self.scheme_end(j)
+                if j == start:
+                    return end
+                j = end
+                continue
+            if c == "\\":
+                m = COMMAND_RE.match(t, j)
+                if not m:
+                    self.err(j, "a \\ with no command name")
+                if j != start and m.group(1) in DECORATION_BLOCKS + SIMPLE_KEPT + ("header",):
+                    return j
+                j = m.end()
+                continue
+            if c == "<":                         # a chord as an argument <f' a'>
+                k = t.find(">", j)
+                if k < 0:
+                    self.err(j, "a < with no closing >")
+                j = k + 1
+                continue
+            if ASSIGN_RE.match(t, j) and j != start:
+                return j
+            m = WORD_RE.match(t, j)
+            if not m:
+                self.err(j, "cannot read this (%r)" % t[j:j + 20])
+            j = m.end()
+        if j == start:
+            self.err(i, "nothing after =")
+        return j
+
+    def items(self):
+        """[dict(kind, start, end, name, value_start)] in file order.
+        kind: version language include header block scheme assign music"""
+        t, n = self.t, self.n
+        out = []
+        i = self.skip_ws(0)
+        while i < n:
+            c = t[i]
+            if c == "\\":
+                m = COMMAND_RE.match(t, i)
+                if not m:
+                    self.err(i, "a \\ with no command name")
+                cmd = m.group(1)
+                if cmd in SIMPLE_KEPT:
+                    j = self.skip_ws(m.end())
+                    if j >= n or t[j] != '"':
+                        self.err(i, '\\%s needs a "..." after it' % cmd)
+                    end = self.string_end(j)
+                    out.append(dict(kind=cmd, start=i, end=end, name=cmd, value_start=j))
+                elif cmd == "header" or cmd in DECORATION_BLOCKS:
+                    j = self.skip_ws(m.end())
+                    if j >= n or t[j] != "{":
+                        self.err(i, "\\%s needs { } after it" % cmd)
+                    end = self.group_end(j)
+                    out.append(dict(kind="header" if cmd == "header" else "block",
+                                    start=i, end=end, name=cmd, value_start=j))
+                else:
+                    end = self.value_end(i)
+                    out.append(dict(kind="music", start=i, end=end, name="", value_start=i))
+            elif c == "#":
+                end = self.scheme_end(i)
+                out.append(dict(kind="scheme", start=i, end=end, name="", value_start=i))
+            elif c == "{" or t.startswith("<<", i):
+                end = self.group_end(i)
+                out.append(dict(kind="music", start=i, end=end, name="", value_start=i))
+            else:
+                m = ASSIGN_RE.match(t, i)
+                if not m:
+                    self.err(i, "cannot read this at the top of the file (%r); the music "
+                                "should be in { } or in a variable such as  melody = { ... }"
+                             % t[i:i + 20])
+                vs = self.skip_ws(m.end())
+                end = self.value_end(m.end())
+                out.append(dict(kind="assign", start=i, end=end, name=m.group(1),
+                                value_start=vs))
+            i = self.skip_ws(end)
+        return out
+
+
+def is_music_value(text, item):
+    v = text[item["value_start"]:item["end"]].lstrip()
+    if v.startswith("{") or v.startswith("<<"):
+        return True
+    m = COMMAND_RE.match(v)
+    return bool(m) and m.group(1) not in NOT_MUSIC_VALUES and m.group(1) != "markup"
+
+
+def without_comments(text):
+    """The text with % comments and %{ %} blocks taken out (strings kept)."""
+    return re.sub(r'"(?:[^"\\]|\\.)*"|%\{.*?%\}|%[^\n]*',
+                  lambda m: m.group(0) if m.group(0).startswith('"') else "", text, flags=re.S)
+
+
+def blank(text, start, end):
+    """Spaces for every character but newlines: the line numbers stay."""
+    return text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
+
+
+class Tune:
+    """What ly2chime keeps from an input file."""
+
+    def __init__(self, text, name, music=None):
+        self.source = text
+        self.name = name
+        self.items = Scanner(text).items()
+        self.dropped = []                        # plain descriptions
+        self.notes = []                          # plain notes
+        self.version = None
+        self.version_text = ""
+        self.language = ""
+        self.header_body = ""
+        self.title = ""
+        self.midi_tempo = None
+        self.music_name = ""
+        self.kept_items = []                     # (kind, text) for the sheet
+        self.check_text = text                   # input with decoration blanked
+        self._read(music)
+
+    def _read(self, wanted):
+        t = self.source
+        check = t
+        insert_at = None
+        assigns, bare = [], []
+        score_refs = []
+        for it in self.items:
+            seg = t[it["start"]:it["end"]]
+            k = it["kind"]
+            if k == "version":
+                m = VERSION_RE.search(seg)
+                if m:
+                    self.version = tuple(int(x or 0) for x in m.groups())
+                    self.version_text = "%s.%s.%s" % (m.group(1), m.group(2), m.group(3) or 0)
+            elif k == "language":
+                self.language = seg
+            elif k == "include":
+                if COLOURS_ILY in seg:
+                    self.dropped.append("line %d: \\include \"%s\" (ly2chime adds it)"
+                                        % (line_of(t, it["start"]), COLOURS_ILY))
+                    check = blank(check, it["start"], it["end"])
+                else:
+                    self.kept_items.append(("include", seg))
+            elif k == "header":
+                if not self.header_body:
+                    self.header_body = t[it["value_start"] + 1:it["end"] - 1]
+            elif k == "block":
+                for m in MIDI_TEMPO_RE.finditer(seg):
+                    if "\\midi" in seg[:m.start()] and self.midi_tempo is None:
+                        self.midi_tempo = int(m.group(1))
+                if it["name"] == "score":
+                    score_refs += COMMAND_RE.findall(without_comments(seg))
+                words = ""
+                if re.search(r"\\(lyricsto|addlyrics|lyricmode|lyrics)\b", without_comments(seg)):
+                    words = " (with its words / numbers: not kept; ly2chime adds bell numbers)"
+                self.dropped.append("line %d: \\%s { ... }%s"
+                                    % (line_of(t, it["start"]), it["name"], words))
+                check = blank(check, it["start"], it["end"])
+            elif k == "scheme":
+                if COLOUR_SCHEME_RE.match(seg):
+                    self.dropped.append("line %d: %s ..." % (line_of(t, it["start"]),
+                                                            seg.split("\n")[0][:40].strip()))
+                    check = blank(check, it["start"], it["end"])
+                else:
+                    self.kept_items.append(("scheme", seg))
+            elif k == "assign":
+                if it["name"] in OUR_NAMES:
+                    self.dropped.append("line %d: %s = ... (ly2chime's own; made again)"
+                                        % (line_of(t, it["start"]), it["name"]))
+                    check = blank(check, it["start"], it["end"])
+                    continue
+                assigns.append(it)
+            elif k == "music":
+                bare.append(it)
+        # Which music is the melody.
+        music_vars = [a for a in assigns if is_music_value(t, a)]
+        names = [a["name"] for a in music_vars]
+        if bare and not music_vars:
+            if len(bare) > 1:
+                raise LyShapeError("there are %d separate music expressions at the top of the "
+                                   "file (lines %s); put the tune in one  melody = { ... }"
+                                   % (len(bare), ", ".join(str(line_of(t, b["start"])) for b in bare)))
+            self.music_name = MELODY
+            insert_at = bare[0]["start"]
+        elif bare:
+            for b in bare:
+                self.dropped.append("line %d: music outside a variable (the file also has "
+                                    "variables; using those)" % line_of(t, b["start"]))
+                check = blank(check, b["start"], b["end"])
+            bare = []
+        if not self.music_name:
+            if not music_vars:
+                raise LyShapeError("no music found: put the tune in  melody = { ... }")
+            if wanted:
+                if wanted not in names:
+                    raise LyShapeError("--music %s: there is no music called that (found: %s)"
+                                       % (wanted, ", ".join(names)))
+                self.music_name = wanted
+            else:
+                pick = [n for n in MUSIC_NAME_PREFERENCE if n in names]
+                pick = pick or [r for r in score_refs if r in names]
+                if not pick and len(names) == 1:
+                    pick = names
+                if not pick:
+                    raise LyShapeError("several pieces of music (%s) and none is called %s; "
+                                       "use --music NAME to say which is the tune"
+                                       % (", ".join(names), MELODY))
+                self.music_name = pick[0]
+            if len(names) > 1:
+                self.notes.append("music variables found: %s; the tune is %s"
+                                  % (", ".join(names), self.music_name))
+        self.dropped.sort(key=lambda d: int(re.match(r"line (\d+)", d).group(1)))
+        if self.music_name in OUR_NAMES:
+            raise LyShapeError("rename the music variable %s (ly2chime uses that name)"
+                               % self.music_name)
+        # The kept text, in file order: assignments and the bare music.
+        kept = []
+        for it in sorted(assigns + bare, key=lambda x: x["start"]):
+            seg = t[it["start"]:it["end"]]
+            n_over = len(COLOUR_OVERRIDE_RE.findall(seg))
+            if n_over:
+                seg = COLOUR_OVERRIDE_RE.sub("% (colour line: ly2chime adds it)", seg)
+                self.dropped.append("line %d: \\override NoteHead.color (ly2chime adds it)"
+                                    % line_of(t, it["start"]))
+                check = check[:it["start"]] + COLOUR_OVERRIDE_RE.sub(
+                    lambda m: " " * len(m.group(0)), check[it["start"]:it["end"]]) + check[it["end"]:]
+            if it["kind"] == "music":
+                seg = "%s = %s" % (MELODY, seg)
+            kept.append(("assign", seg))
+        self.kept_items = [k for k in self.kept_items if k[0] != "assign"] + kept
+        if insert_at is not None:
+            check = check[:insert_at] + MELODY + " = " + check[insert_at:]
+        self.check_text = check
+        self.music_text = "\n".join(s for _, s in kept)
+        m = TITLE_FIELD_RE.search(self.header_body)
+        self.title = m.group(1).strip() if m else ""
+        if self.midi_tempo is None:
+            m = MIDI_TEMPO_RE.search(self.music_text)
+            if m:
+                self.midi_tempo = int(m.group(1))
+
+    def header(self, title):
+        body = TITLE_FIELD_RE.sub("", self.header_body)
+        body = TAGLINE_FIELD_RE.sub("", body)
+        lines = [l.rstrip() for l in body.splitlines() if l.strip()]
+        lines = ["    " + l.strip() for l in lines]
+        return ('\\header {\n    title = "%s"\n%s    tagline = "%s"\n}\n'
+                % (title.replace('"', '\\"'), "".join(l + "\n" for l in lines),
+                   zss2ly.HOUSE_TAGLINE))
+
+
+# --------------------------------------------------------------- LilyPond
+def lilypond_cmd(args):
+    if args.lilypond_bin:
+        return str(Path(args.lilypond_bin) / "lilypond")
+    return os.environ.get("LILYPOND", "lilypond")
+
+
+def installed_version(lilypond):
+    try:
+        done = subprocess.run([lilypond, "--version"], capture_output=True, text=True,
+                              timeout=LILYPOND_TIMEOUT_S)
+    except FileNotFoundError:
+        fail("LilyPond is not installed here (no %s).  Run ly2chime on the desk Pi "
+             "(raspberrypi), or give --lilypond-bin DIR." % lilypond)
+    m = LILY_VERSION_RE.search(done.stdout + done.stderr)
+    if not m:
+        fail("could not tell which LilyPond this is (%s --version)" % lilypond)
+    return tuple(int(x) for x in m.groups())
+
+
+def run_lily(lilypond, ly, work, include_dirs):
+    cmd = [lilypond, "-dno-print-pages", "-dno-point-and-click"]
+    for d in include_dirs:
+        cmd += ["-I", str(d)]
+    cmd += ["-o", str(work / "check"), str(ly)]
+    try:
+        done = subprocess.run(cmd, cwd=ly.parent, capture_output=True, text=True,
+                              timeout=LILYPOND_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        fail("LilyPond took longer than %d s" % LILYPOND_TIMEOUT_S)
+    log = [l for l in (done.stderr + done.stdout).splitlines() if not l.startswith(";;;")]
+    return done.returncode, log
+
+
+def plain(msg):
+    for key, words in PLAIN_MESSAGES:
+        if key.lower() in msg.lower():
+            return words
+    return ""
+
+
+def report_messages(log, names, shown_as, source_lines):
+    """Print LilyPond's errors and warnings for the files in names, as
+    'line N: plain words (LilyPond: ...)' with the line itself.
+    -> (errors, warnings)."""
+    errors = warnings = 0
+    for l in log:
+        m = MESSAGE_RE.match(l)
+        if not m:
+            if l.startswith("fatal error") or l.startswith("error:"):
+                print("  " + l)
+                errors += 1
+            continue
+        where = Path(m.group("file")).name
+        kind = m.group("kind")
+        if "error" in kind:
+            errors += 1
+        else:
+            warnings += 1
+        if where in names:
+            n = int(m.group("line"))
+            words = plain(m.group("msg"))
+            print("  %s, line %s, column %s: %s%s" % (
+                "ERROR" if "error" in kind else "warning", n, int(m.group("col")) + 1,
+                words + " " if words else "", "(LilyPond: %s)" % m.group("msg")))
+            if 0 < n <= len(source_lines):
+                print("      %d | %s" % (n, source_lines[n - 1].rstrip()))
+        else:
+            print("  %s in %s: %s" % (kind, where if where not in names else shown_as,
+                                      m.group("msg")))
+    return errors, warnings
+
+
+def note_name(octave, step, alteration):
+    """C4 style name: LilyPond octave 0 is the octave from middle C up."""
+    sign = ALTERATION_SIGNS.get(round(alteration * 2) / 2, "?")
+    return "%s%s%d" % (STEP_NAMES[step], sign, octave + LILY_OCTAVE_0)
+
+
+def check_text_file(tune, music_name, minimal_path):
+    """The check file: the input (decoration blanked) plus a score of the
+    melody, logging every note."""
+    return ('\\version "%d.%d.0"\n' % SUPPORTED_SERIES
+            + NUMBERS_SCHEME + REPORT_SCHEME
+            + '\\include "%s"\n' % minimal_path
+            + "#(ly2chime-report %s)\n" % music_name
+            + '\\score { \\new Voice = "bells" { \\%s } \\layout { } }\n' % music_name)
+
+
+# --------------------------------------------------------------- the sheet
+def sheet_body(tune, title, tempo, version_text):
+    music = tune.music_text
+    lines = []
+    lines.append('\\version "%s"' % version_text)
+    if tune.language:
+        lines.append(tune.language)
+    lines.append("#(set-global-staff-size %d)" % zss2ly.HOUSE_STAFF_SIZE)
+    lines.append("% Bell numbers: F5=1 E5=2 D5=3 C5=4 Bb4=5 A4=6 G4=7 F4=8.")
+    lines.append("% Made from a plain .ly by tools/chimes/ly2chime.  The colours and the")
+    lines.append("% bell numbers follow the notes by themselves: to change the tune, edit")
+    lines.append("% the music between the two \"sandchime: music\" lines (or the plain .ly")
+    lines.append("% it came from) and build again.")
+    lines.append("")
+    lines.append(tune.header(title))
+    lines.append('\\include "%s"' % COLOURS_ILY)
+    lines.append("")
+    lines.append(NUMBERS_SCHEME)
+    lines.append("\\paper {\n%s}" % zss2ly.house_paper(True))
+    lines.append("")
+    lines.append("% ---- sandchime: music, from " + tune.name + " ----")
+    for kind, seg in tune.kept_items:
+        lines.append(seg)
+    lines.append("% ---- sandchime: end of the music ----")
+    lines.append("")
+    prelude = ["  \\override NoteHead.color = #color-notehead"]
+    if "\\clef" not in music:
+        prelude.append("  \\clef treble")
+    if "\\key" not in music:
+        prelude.append("  \\key f \\major")
+    if "\\numericTimeSignature" not in music:
+        prelude.append("  \\numericTimeSignature")
+    end = ["  \\bellEnd \\%s" % tune.music_name]
+    lines.append("%s = {\n%s\n  \\%s\n%s}" % (
+        OUR_TUNE, "\n".join(prelude), tune.music_name, "".join(e + "\n" for e in end)))
+    lines.append("")
+    lines.append('''\\score {
+  <<
+  \\new Staff = "bells" \\with {
+  instrumentName = "Bells"
+  midiInstrument = "tubular bells"
+  }
+  \\new Voice = "bells" \\%(t)s
+  \\new Lyrics \\with { alignAboveContext = "bells" } {
+    \\lyricsto "bells" { \\%(f)s \\%(t)s }
+  }
+  >>
+  \\layout { }
+}
+\\score {
+  \\unfoldRepeats { \\%(t)s }
+  \\midi {
+    \\tempo 4=%(bpm)d
+  }
+}''' % {"t": OUR_TUNE, "f": OUR_FUNCTION, "bpm": int(round(tempo))})
+    return "\n".join(lines) + "\n"
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+# --------------------------------------------------------------- main
+def main(argv=None):
+    sys.stdout.reconfigure(line_buffering=True)
+    ap = argparse.ArgumentParser(prog="ly2chime", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ly", help="the plain tune (.ly)")
+    ap.add_argument("--title", help="sheet and menu title (default: the header title, "
+                                    "else the file name)")
+    ap.add_argument("--slug", help="short name for the files and the page address "
+                                   "(default: made from the title)")
+    ap.add_argument("--tempo", type=float,
+                    help="crotchets a minute for the MIDI (default: the file's \\midi tempo, "
+                         "else its \\tempo, else %d)" % DEFAULT_TEMPO_BPM)
+    ap.add_argument("-o", "--out", default=str(DEFAULT_OUT),
+                    help="folder for the bundle (default %(default)s)")
+    ap.add_argument("--ly-out", help="where to write the coloured sheet "
+                                     "(default tools/chimes/tunes/ly/<slug>.ly)")
+    ap.add_argument("--music", help="name of the music variable to use")
+    ap.add_argument("--check-only", action="store_true",
+                    help="only check the file (steps 1 and 2); write nothing")
+    ap.add_argument("--no-build", action="store_true",
+                    help="write the coloured sheet but do not run chime-build")
+    ap.add_argument("--allow", action="store_true",
+                    help="go on even if some notes are not on the 8 bells")
+    ap.add_argument("--pages-ok", action="store_true",
+                    help="build even if the sheet is more than one page")
+    ap.add_argument("--force", action="store_true",
+                    help="overwrite the sheet even if it was edited by hand or "
+                         "not made by ly2chime")
+    ap.add_argument("--lilypond-bin", help="folder holding the lilypond program to use")
+    ap.add_argument("--chime-build", default=str(HERE / "chime-build"),
+                    help="the chime-build program (default: the one next to ly2chime)")
+    args = ap.parse_args(argv)
+
+    src = Path(args.ly).expanduser().resolve()
+    if not src.is_file():
+        fail("no such file: %s" % src)
+    raw = src.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        fail("%s is not a text file (UTF-8)" % src.name)
+    found = chime_marker.read_marker(text)
+
+    print("ly2chime: %s" % src)
+    lilypond = lilypond_cmd(args)
+    try:
+        tune = Tune(text, src.name, args.music)
+    except LyShapeError as e:
+        # Let LilyPond say what is wrong first: its words and line numbers.
+        print("step 1: LilyPond reads %s as it is ..." % src.name)
+        installed_version(lilypond)
+        with tempfile.TemporaryDirectory(prefix="ly2chime-") as tmp:
+            code, log = run_lily(lilypond, src, Path(tmp), [HERE, src.parent])
+        errors, _ = report_messages(log, {src.name}, src.name, text.splitlines())
+        if code != 0 or errors:
+            fail("LilyPond cannot read %s (errors above); nothing written" % src.name)
+        fail("%s: %s" % (src.name, e))
+    if found["ours"]:
+        print("  this is a sheet ly2chime made before (%s); using its music again"
+              % chime_marker.describe(found))
+    if tune.dropped and found["ours"]:
+        print("  its %d ly2chime-made parts (colours, numbers, layout, scores) are left out "
+              "and made again" % len(tune.dropped))
+    elif tune.dropped:
+        print("  already decorated: these parts are left out (ly2chime makes its own):")
+        for d in tune.dropped:
+            print("    " + d)
+    for n in tune.notes:
+        print("  " + n)
+
+    have = installed_version(lilypond)
+    print("  LilyPond here: %d.%d.%d" % have)
+    if have[:2] != SUPPORTED_SERIES:
+        print("  warning: the house tunes are built with LilyPond %d.%d; this is %d.%d"
+              % (SUPPORTED_SERIES + have[:2]))
+    if tune.version is None:
+        print("  no \\version line: the sheet gets \\version \"%d.%d.0\"" % SUPPORTED_SERIES)
+        version_text = "%d.%d.0" % SUPPORTED_SERIES
+    else:
+        version_text = tune.version_text
+        if tune.version > have:
+            fail("%s says \\version \"%s\", newer than this LilyPond (%d.%d.%d).  Change the "
+                 "\\version line to \"%d.%d.0\" (in Frescobaldi: the first line) if the "
+                 "music has nothing newer in it." % ((src.name, version_text) + have
+                                                     + SUPPORTED_SERIES))
+        if tune.version[:2] < SUPPORTED_SERIES:
+            print("  note: \\version \"%s\" is older than %d.%d; if LilyPond reports errors, "
+                  "update it with  convert-ly -e %s" % ((version_text,) + SUPPORTED_SERIES
+                                                        + (src.name,)))
+
+    title = args.title or tune.title or src.stem.replace("-", " ").replace("_", " ")
+    slug = args.slug or slugify(title)
+    if slug != slugify(slug):
+        fail("--slug %s: use lower-case letters, digits and - only" % args.slug)
+    tempo = args.tempo or tune.midi_tempo or DEFAULT_TEMPO_BPM
+    src_lines = text.splitlines()
+    includes = [HERE, src.parent]
+
+    with tempfile.TemporaryDirectory(prefix="ly2chime-") as tmp:
+        work = Path(tmp)
+        # Step 1: the file as it is.  (A plain file is checked in step 2's
+        # run: the same text, so one LilyPond run is saved.)
+        if tune.check_text != text:
+            print("step 1: LilyPond reads %s as it is ..." % src.name)
+            code, log = run_lily(lilypond, src, work, includes)
+            errors, warnings = report_messages(log, {src.name}, src.name, src_lines)
+            if code != 0 or errors:
+                fail("LilyPond cannot read %s (errors above); nothing written" % src.name)
+            print("  OK%s" % (" (%d warning(s))" % warnings if warnings else ""))
+        # Step 2: the music alone, every note listed.
+        print("step %s: LilyPond reads the music and lists every note ..."
+              % ("1 and 2" if tune.check_text == text else "2"))
+        minimal = work / ("plain-" + src.name)
+        minimal.write_text(tune.check_text)
+        checker = work / "ly2chime-check.ly"
+        checker.write_text(check_text_file(tune, tune.music_name, minimal.as_posix()))
+        code, log = run_lily(lilypond, checker, work, includes)
+        errors, warnings = report_messages(log, {minimal.name}, src.name, src_lines)
+        if code != 0 or errors:
+            fail("LilyPond cannot read %s (errors above); nothing written" % src.name)
+        notes = []
+        for l in log:
+            if l.startswith(NOTE_LOG_TAG + "\t"):
+                f = l.split("\t")
+                notes.append(dict(midi=int(f[1]), octave=int(f[2]), step=int(f[3]),
+                                  alt=float(f[4]), line=int(f[6]), col=int(f[7]),
+                                  where=Path(f[5]).name))
+        if not notes:
+            fail("no notes found in %s (music: %s)" % (src.name, tune.music_name))
+        off = [n for n in notes if n["midi"] not in BELLS]
+        spelled = [n for n in notes if n["midi"] in BELLS and
+                   (n["octave"], n["step"], n["alt"]) != BELL_SPELLINGS[n["midi"]]]
+        print("  %d notes, %s, tune: %s%s" % (
+            len(notes), "%d warning(s)" % warnings if warnings else "no warnings",
+            tune.music_name, ", title: %s" % title))
+        for n in spelled[:REPORT_MAX_LINES]:
+            want = BELL_SPELLINGS[n["midi"]]
+            print("  warning, line %d: %s is bell %d but is spelled differently, so it will "
+                  "not be coloured; write it as %s" % (
+                      n["line"], note_name(n["octave"], n["step"], n["alt"]),
+                      BELLS[n["midi"]], note_name(want[0], want[1], want[2])))
+        if off:
+            print("NOT ON THE 8 BELLS (F5 E5 D5 C5 Bb4 A4 G4 F4):")
+            for n in off[:REPORT_MAX_LINES]:
+                print("  line %d, column %d: %s" % (n["line"], n["col"] + 1, note_name(
+                    n["octave"], n["step"], n["alt"])))
+            if len(off) > REPORT_MAX_LINES:
+                print("  ... and %d more" % (len(off) - REPORT_MAX_LINES))
+            if not args.allow:
+                fail("%d note(s) are not on the bells; change them, or use --allow to go on "
+                     "anyway (nothing written)" % len(off), EXIT_OUT_OF_SET)
+        else:
+            print("  all notes are on the 8 bells")
+        if args.check_only:
+            print("check only: %s is fine for ly2chime; nothing written" % src.name)
+            return EXIT_OK
+
+    # Step 3: the coloured sheet.
+    dest = Path(args.ly_out).expanduser().resolve() if args.ly_out else TUNES_LY / (slug + ".ly")
+    if dest == src:
+        fail("the sheet would be written over the input file; give --ly-out another name")
+    body = sheet_body(tune, title, tempo, version_text)
+    now = datetime.datetime.now().astimezone().strftime(DATE_FORMAT)
+    new_text = chime_marker.stamp(body, TOOL, TOOL_VERSION, src.name, sha256_bytes(raw), now)
+    write = True
+    if dest.exists():
+        old = dest.read_text(errors="replace")
+        old_marker = chime_marker.read_marker(old)
+        if old_marker["ours"] and chime_marker.body_of(old) == body:
+            print("step 3: %s is already this sheet; left as it is" % dest)
+            write = False
+        elif not args.force and not (old_marker["ours"] and chime_marker.untouched(old)):
+            why = ("was changed by hand after ly2chime made it" if old_marker["ours"]
+                   else "was not made by ly2chime")
+            fail("%s already exists and %s; nothing written.  Use --ly-out for another "
+                 "name, or --force to replace it." % (dest, why))
+    if write:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(new_text)
+        print("step 3: wrote %s (bell colours, bell numbers, one page, tempo %g)"
+              % (dest, tempo))
+    if not (dest.parent / COLOURS_ILY).exists():
+        print("  note: %s is not next to it; chime-build finds it, but copy %s next to "
+              "the sheet to open it in Frescobaldi" % (COLOURS_ILY, HERE / COLOURS_ILY))
+    if args.no_build:
+        print("no build (--no-build).  To build:  %s %s -o %s" % (args.chime_build, dest, args.out))
+        return EXIT_OK
+
+    # Step 4: the bundle.
+    cmd = [args.chime_build, str(dest), "-o", str(Path(args.out).expanduser()),
+           "--title", title, "--slug", slug, "--lilypond", lilypond]
+    if args.allow:
+        cmd.append("--allow")
+    if args.pages_ok:
+        cmd.append("--pages-ok")
+    print("step 4: " + " ".join(cmd))
+    env = dict(os.environ)
+    if args.lilypond_bin:
+        env["PATH"] = str(Path(args.lilypond_bin)) + os.pathsep + env.get("PATH", "")
+    done = subprocess.run(cmd, env=env)
+    return done.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

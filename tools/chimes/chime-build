@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """chime-build -- turn a LilyPond tune into a Sandbells Chimes bundle.
 
-    chime-build TUNE.ly [-o OUTDIR] [--allow] [--pages-ok] [--overlay]
+    chime-build TUNE.ly [-o OUTDIR] [--title T] [--slug S] [--allow] [--pages-ok] [--overlay]
 
 Runs LilyPond on the tune (its file is not edited: chime-notemap.ily is
 loaded with -dinclude-settings), renders the PDF pages to PNGs 1080 px tall
@@ -25,6 +25,10 @@ source.ly is the tune's .ly exactly as given, the master copy Sandbells keeps
 (its sha256 is in tune.json).  The local files it \\includes are copied next
 to it, so that folder builds on its own.  LilyPond's own files (english.ly,
 articulate.ly, ...) are not copied.
+
+The tune is reported as made by Sandchime (tools/chimes/ly2chime puts a
+"% SANDCHIME-LY v1" marker at its top) or foreign (any other .ly); a
+foreign tune builds the same.  tune.json records it (sandchime_marker).
 
 No \\midi block in the tune: a MIDI file is made from the printed notes at
 --tempo (repeats then play once, as printed).
@@ -51,6 +55,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "changes" / "bells"))
 
+import chime_marker                              # noqa: E402
 import chime_midi                                # noqa: E402
 import chime_notemap                             # noqa: E402
 
@@ -237,6 +242,7 @@ def main(argv=None):
     ap.add_argument("ly", help="the tune's .ly file")
     ap.add_argument("-o", "--out", default="chime-bundles", help="output folder (default %(default)s)")
     ap.add_argument("--title", help="menu title (default: the .ly header title)")
+    ap.add_argument("--slug", help="bundle name (default: made from the title)")
     ap.add_argument("--allow", action="store_true",
                     help="build even if some notes are not on the 8 bells")
     ap.add_argument("--pages-ok", action="store_true",
@@ -255,7 +261,9 @@ def main(argv=None):
     m = TITLE_RE.search(source)
     title = args.title or (m.group(1).strip() if m and m.group(1).strip() else
                            ly.stem.replace("-", " ").replace("_", " "))
-    slug = slugify(title)
+    slug = slugify(args.slug) if args.slug else slugify(title)
+    marker = chime_marker.read_marker(source)
+    print("%s: %s" % (ly.name, chime_marker.describe(marker)))
     out_root = Path(args.out).resolve()
     includes = local_includes(ly)
 
@@ -332,6 +340,7 @@ def main(argv=None):
                 "ly_includes": [name for name, _ in includes],
                 "pages": ["pages/" + p.name for p in pages],
                 "out_of_set": len(problems), "midi_origin": midi_note,
+                **chime_marker.marker_json(marker),
                 "lilypond": (log.splitlines() or [""])[0]}
         (bundle / "tune.json").write_text(json.dumps(meta, indent=1))
         if args.overlay:
