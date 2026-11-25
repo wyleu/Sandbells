@@ -150,6 +150,72 @@ class Ly2chimeReadingTests(unittest.TestCase):
             self.assertIn(want, body)
 
 
+TEMPO_MUSIC = ('\\version "2.24.0"\n\\language "english"\n'
+               "melody = {\n  \\tempo 4 = 90\n  a'4 c'' a' c'' |\n"
+               '  \\tempo "Slower" 4 = 60\n  f\'\'1 |\n}\n')
+
+
+class Ly2chimeTempoTests(unittest.TestCase):
+    """--tempo wins everywhere; without it the file's own tempo is kept."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.l2c = load_ly2chime()
+
+    def test_tempo_option_replaces_the_music_tempo(self):
+        t = self.l2c.Tune(TEMPO_MUSIC, "t.ly")
+        replaced = t.set_tempo(70)
+        self.assertEqual(replaced, ["4 = 90", "4 = 60"])
+        body = self.l2c.sheet_body(t, "T", 70, "2.24.0")
+        self.assertNotIn("= 90", body)
+        self.assertNotIn("= 60", body)
+        self.assertIn("\\tempo 4 = 70", body)
+        self.assertIn('\\tempo "Slower" 4 = 70', body)
+        self.assertIn("\\tempo 4=70", body)                   # the \midi block
+
+    def test_without_tempo_option_the_file_tempo_is_kept(self):
+        t = self.l2c.Tune(TEMPO_MUSIC, "t.ly")
+        self.assertEqual(t.midi_tempo, 90)
+        body = self.l2c.sheet_body(t, "T", t.midi_tempo, "2.24.0")
+        self.assertIn("\\tempo 4 = 90", body)
+        self.assertIn("\\tempo 4=90", body)
+
+    def test_midi_block_tempo_comes_before_the_music_tempo(self):
+        t = self.l2c.Tune(TEMPO_MUSIC + "\\score { \\melody \\midi { \\tempo 4=84 } }\n", "t.ly")
+        self.assertEqual(t.midi_tempo, 84)
+
+    def test_text_only_tempo_is_left_alone(self):
+        t = self.l2c.Tune('melody = { \\tempo "Andante" f\'4 }\n', "t.ly")
+        self.assertEqual(t.set_tempo(70), [])
+        self.assertIn('\\tempo "Andante" f', t.music_text)
+
+
+@needs_lilypond
+@needs_poppler
+class Ly2chimeTempoBuildTests(unittest.TestCase):
+    """A real build: chime-build's bpm follows --tempo, else the file."""
+
+    def build(self, *extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            ly = Path(tmp) / "tempo-test.ly"
+            ly.write_text(TEMPO_MUSIC)
+            done = subprocess.run(
+                [sys.executable, str(LY2CHIME), str(ly), "--ly-out", str(Path(tmp) / "sheet.ly"),
+                 "-o", str(Path(tmp) / "out"), "--title", "Tempo Test", *extra],
+                capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_tempo_option_wins(self):
+        code, out = self.build("--tempo", "70")
+        self.assertEqual(code, 0, out)
+        self.assertIn("at 70 bpm", out)
+
+    def test_file_tempo_without_option(self):
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertIn("at 90 bpm", out)
+
+
 @needs_lilypond
 class Ly2chimeCheckTests(unittest.TestCase):
     """ly2chime --check-only with LilyPond (skipped where it is not installed)."""

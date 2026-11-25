@@ -114,6 +114,12 @@ LILY_VERSION_RE = re.compile(r"GNU LilyPond (\d+)\.(\d+)\.(\d+)")
 TITLE_FIELD_RE = re.compile(r'(?<![A-Za-z-])title\s*=\s*"((?:[^"\\]|\\.)*)"')
 TAGLINE_FIELD_RE = re.compile(r'(?<![A-Za-z-])tagline\s*=\s*(?:"(?:[^"\\]|\\.)*"|##[tf]|\\markup\s*\{[^}]*\})')
 MIDI_TEMPO_RE = re.compile(r"\\tempo\s*(?:\"[^\"]*\"\s*)?4\s*=\s*(\d+)")
+# Any metronome mark in the music: \tempo ["text" | \markup {..}] UNIT = BPM[-BPM]
+# (a text-only \tempo "Andante" has no number and is left alone).
+MUSIC_TEMPO_RE = re.compile(
+    r"(?P<head>\\tempo\s*(?:\"(?:[^\"\\]|\\.)*\"\s*|\\markup\s*\{[^}]*\}\s*)?)"
+    r"(?P<unit>\d+\.*)\s*=\s*(?P<bpm>\d+(?:\s*-\s*\d+)?)")
+TEMPO_UNIT = "4"                                 # --tempo is crotchets a minute
 MESSAGE_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<kind>fatal error|error|warning|programming error): (?P<msg>.*)$")
 
 # LilyPond's words -> plain words (shown first; LilyPond's own follow).
@@ -652,6 +658,25 @@ class Tune:
             if m:
                 self.midi_tempo = int(m.group(1))
 
+    def set_tempo(self, bpm):
+        """--tempo wins everywhere: every metronome mark in the kept music
+        becomes TEMPO_UNIT = bpm, so the printed mark, the MIDI and the
+        player all agree.  -> [old marks replaced, e.g. '4 = 90']."""
+        replaced = []
+
+        def sub(m):
+            old = "%s = %s" % (m.group("unit"), m.group("bpm"))
+            new = "%s = %d" % (TEMPO_UNIT, bpm)
+            if re.sub(r"\s", "", old) != re.sub(r"\s", "", new):
+                replaced.append(old)
+            return m.group("head") + new
+
+        self.kept_items = [(k, MUSIC_TEMPO_RE.sub(sub, seg) if k == "assign" else seg)
+                           for k, seg in self.kept_items]
+        self.music_text = "\n".join(seg for k, seg in self.kept_items if k == "assign")
+        self.midi_tempo = int(bpm)
+        return replaced
+
     def header(self, title):
         body = TITLE_FIELD_RE.sub("", self.header_body)
         body = TAGLINE_FIELD_RE.sub("", body)
@@ -824,7 +849,8 @@ def main(argv=None):
     ap.add_argument("--slug", help="short name for the files and the page address "
                                    "(default: made from the title)")
     ap.add_argument("--tempo", type=float,
-                    help="crotchets a minute for the MIDI (default: the file's \\midi tempo, "
+                    help="crotchets a minute; given, it wins everywhere: every \\tempo mark "
+                         "in the music is set to it too (default: the file's \\midi tempo, "
                          "else its \\tempo, else %d)" % DEFAULT_TEMPO_BPM)
     ap.add_argument("-o", "--out", default=str(DEFAULT_OUT),
                     help="folder for the bundle (default %(default)s)")
@@ -908,7 +934,16 @@ def main(argv=None):
     slug = args.slug or slugify(title)
     if slug != slugify(slug):
         fail("--slug %s: use lower-case letters, digits and - only" % args.slug)
-    tempo = args.tempo or tune.midi_tempo or DEFAULT_TEMPO_BPM
+    if args.tempo is not None and args.tempo <= 0:
+        fail("--tempo must be more than 0")
+    if args.tempo:
+        tempo = int(round(args.tempo))
+        for old in tune.set_tempo(tempo):
+            print("  --tempo %d: the music's \\tempo %s is changed to \\tempo %s = %d, "
+                  "so the sheet, the MIDI and the player all say %d" % (
+                      tempo, old, TEMPO_UNIT, tempo, tempo))
+    else:
+        tempo = tune.midi_tempo or DEFAULT_TEMPO_BPM
     src_lines = text.splitlines()
     includes = [HERE, src.parent]
 

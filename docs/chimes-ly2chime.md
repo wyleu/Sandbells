@@ -17,6 +17,12 @@ which LilyPond is there).  The sandbells kiosks do not have LilyPond.
     tools/chimes/ly2chime TUNE.ly --no-build            # write the sheet, no bundle
     tools/chimes/ly2chime TUNE.ly --title "Little Donkey" --slug little-donkey -o ~/chime-bundles
 
+`--tempo` wins everywhere: every `\tempo` mark in the music (e.g.
+`\tempo 4 = 90`) is changed to `\tempo 4 = <tempo>`, so the printed mark,
+the MIDI and the player all agree.  A text-only mark (`\tempo "Andante"`) is
+left alone.  Without `--tempo`, the tempo is the file's `\midi` tempo, else
+its first `\tempo 4 = N`, else 100.
+
 It writes the sheet to `tools/chimes/tunes/ly/<slug>.ly` (or `--ly-out FILE`)
 and the bundle to `~/chime-bundles/<slug>.chime.zip` (or `-o FOLDER`).
 Then, on the kiosk: `manage.py chime_load <slug>.chime.zip`.
