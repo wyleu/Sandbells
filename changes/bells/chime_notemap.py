@@ -7,9 +7,13 @@ Built from two things LilyPond writes for the same .ly:
     LilyPond units, moment, bar, position in the bar, MIDI pitch, staff);
   * the MIDI file (what is played, with repeats unfolded, and the tempo).
 
-Each MIDI chord is matched to a printed chord (same pitches), preferring the
-next one in the score, so an unfolded repeat jumps back to the printed bars.
-Tied-to note heads are not matched (they are not struck again).
+Each MIDI chord is matched to a printed chord (same pitches).  LilyPond's
+volta structure (recorded by chime-notemap.ily) is used first: the printed
+chords are unfolded into playing order (repeated body, then each ending),
+so both passes of a repeated bar point at the same head.  Any remaining
+mismatch still prefers the next chord in that sequence, or a longer run
+when a repeat has to jump back.  Tied-to note heads are not matched
+(they are not struck again).
 
 The note map (JSON) is a list of events in playing order:
     {"i", "tick", "beat", "sec", "pitches", "page", "fx", "fy", "bar", "beat_in_bar"}
@@ -25,6 +29,7 @@ import io
 import json
 from dataclasses import dataclass, field
 from fractions import Fraction
+from pathlib import Path
 
 try:                                   # inside Django: bells.chime_midi
     from . import bell_map
@@ -173,6 +178,150 @@ def align(played: list, printed: list) -> list:
     return out
 
 
+@dataclass
+class RepeatSpan:
+    """One \\repeat volta in score (folded) order.
+
+    start..body_end is the repeated body; each alternatives item is
+    (start, end, volta_numbers) for one ending; end is the end of the
+    last ending (or of the body when there are no endings).
+    """
+    start: Fraction
+    body_end: Fraction
+    end: Fraction
+    count: int
+    alternatives: list = field(default_factory=list)
+
+
+REPEAT_TSV_COLUMNS = ("kind", "moment", "bar", "repeat_count", "volta_numbers", "dir")
+
+
+def repeats_tsv_path(heads_tsv: "str | Path") -> Path:
+    """Sidecar written by chime-notemap.ily next to the note-head table."""
+    path = Path(heads_tsv)
+    return path.with_name(path.stem + ".repeats.tsv")
+
+
+def parse_repeats(tsv_text: str) -> list:
+    """Volta spans from the .ily's repeat table (empty if there are none)."""
+    if not tsv_text or not tsv_text.strip():
+        return []
+    rows = list(csv.DictReader(io.StringIO(tsv_text), delimiter="\t"))
+    if not rows:
+        return []
+    events = []
+    for r in rows:
+        kind = (r.get("kind") or "").strip()
+        if kind not in ("start", "end", "alt"):
+            continue
+        try:
+            moment = Fraction(r["moment"])
+        except (ValueError, KeyError, ZeroDivisionError) as e:
+            raise NotemapError("bad repeat row %r: %s" % (r, e))
+        count_s = (r.get("repeat_count") or "").strip()
+        nums_s = (r.get("volta_numbers") or "").strip()
+        dir_s = (r.get("dir") or "").strip()
+        numbers = tuple(int(x) for x in nums_s.split(",") if x) if nums_s else None
+        events.append({
+            "kind": kind, "moment": moment,
+            "count": int(count_s) if count_s else None,
+            "numbers": numbers,
+            "dir": int(dir_s) if dir_s else None,
+        })
+    return _repeat_spans(events)
+
+
+def _repeat_spans(events: list) -> list:
+    spans, current, pending_alts = [], None, []
+    def close_with_end(moment):
+        nonlocal current, pending_alts
+        if current is None:
+            return
+        if pending_alts:
+            starts = [a["start"] for a in pending_alts]
+            current["body_end"] = starts[0]
+            alts = []
+            for i, a in enumerate(pending_alts):
+                end = starts[i + 1] if i + 1 < len(starts) else moment
+                alts.append((a["start"], end, a["numbers"]))
+            current["alternatives"] = alts
+            current["end"] = moment
+        else:
+            current["body_end"] = moment
+            current["end"] = moment
+        spans.append(RepeatSpan(
+            start=current["start"], body_end=current["body_end"],
+            end=current["end"], count=current["count"] or 2,
+            alternatives=current.get("alternatives") or []))
+        current, pending_alts = None, []
+
+    for ev in events:
+        if ev["kind"] == "start":
+            if current is not None and not pending_alts:
+                close_with_end(ev["moment"])
+            current = {"start": ev["moment"], "count": ev["count"], "alternatives": []}
+            pending_alts = []
+        elif ev["kind"] == "alt":
+            if current is None:
+                continue
+            if ev["numbers"] is None and ev["dir"] == 1:
+                close_with_end(ev["moment"])
+            else:
+                pending_alts.append({"start": ev["moment"], "numbers": ev["numbers"]})
+        elif ev["kind"] == "end":
+            if current is None:
+                continue
+            if not pending_alts:
+                close_with_end(ev["moment"])
+            # with alternatives, end-repeat sits at an ending boundary;
+            # the dir=1 alt event closes the span
+    if current is not None and not pending_alts:
+        # no close event; leave it (incomplete)
+        pass
+    return spans
+
+
+def _alt_for_pass(span: RepeatSpan, pass_i: int):
+    """The (start, end, numbers) alternative used on 1-based pass pass_i."""
+    if not span.alternatives:
+        return None
+    for alt in span.alternatives:
+        numbers = alt[2]
+        if numbers and pass_i in numbers:
+            return alt
+    if pass_i <= len(span.alternatives):
+        return span.alternatives[pass_i - 1]
+    return span.alternatives[-1]
+
+
+def _in_moment_range(printed: list, start: Fraction, end: Fraction) -> list:
+    return [p for p in printed if start <= p.moment < end]
+
+
+def unfold_printed(printed: list, repeats: list) -> list:
+    """Printed chords in playing order: each volta body is repeated, each
+    ending appears on its own pass.  The chord objects (and their heads)
+    are shared, so both passes of a repeated bar keep the same page spot.
+    """
+    if not printed or not repeats:
+        return list(printed)
+    repeats = sorted(repeats, key=lambda r: r.start)
+    out = []
+    cursor = min(p.moment for p in printed)
+    last_end = max(p.moment for p in printed) + 1
+    for r in repeats:
+        out.extend(_in_moment_range(printed, cursor, r.start))
+        body = _in_moment_range(printed, r.start, r.body_end)
+        for pass_i in range(1, r.count + 1):
+            out.extend(body)
+            alt = _alt_for_pass(r, pass_i)
+            if alt is not None:
+                out.extend(_in_moment_range(printed, alt[0], alt[1]))
+        cursor = r.end
+    out.extend(_in_moment_range(printed, cursor, last_end))
+    return out
+
+
 def beat_in_bar(bar_pos: Fraction) -> float:
     return float(FIRST_BEAT + bar_pos * QUARTERS_PER_WHOLE)
 
@@ -226,11 +375,13 @@ def problems_from_map(data: dict, bells=BELLS_8) -> list:
 
 
 def build(heads: list, mf: "chime_midi.MidiFile", title: str = "",
-          page_sizes: dict = None) -> dict:
+          page_sizes: dict = None, repeats: list = None) -> dict:
     """The note map for one tune."""
     played_notes = chime_midi.notes(mf)
     played = chime_midi.chords(played_notes)
     printed = printed_chords(heads)
+    if repeats:
+        printed = unfold_printed(printed, repeats)
     where = align(played, printed)
     tm = chime_midi.TempoMap(mf)
     events = []

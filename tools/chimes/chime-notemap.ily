@@ -15,7 +15,9 @@
 %%
 %% Output: one line per note head, tab separated, to the file named by the
 %% environment variable CHIME_NOTEMAP_OUT (default: <output name>.notemap.tsv).
-%% Columns: see chime-notemap-columns below.  chime-build turns it into JSON.
+%% Columns: see chime-notemap-columns below.  A sidecar <name>.repeats.tsv
+%% records \\repeat volta / \\alternative moments so chime-build can unfold
+%% them.  chime-build turns both into JSON.
 
 #(define chime-notemap-columns
    '("page" "paper_w" "paper_h" "x1" "x2" "y1" "y2"
@@ -79,10 +81,72 @@
        (if (pair? step-pitches)
            (set! tied-pitches (if tie-started step-pitches '())))))))
 
+#(define (chime-ends-with? s suffix)
+   (let ((n (string-length s)) (m (string-length suffix)))
+     (and (>= n m) (string=? (substring s (- n m) n) suffix))))
+
+#(define chime-notemap-repeats-out
+   (let ((env (getenv "CHIME_NOTEMAP_REPEATS_OUT")))
+     (if (and env (not (string-null? env)))
+         env
+         (let ((base (getenv "CHIME_NOTEMAP_OUT")))
+           (if (and base (not (string-null? base)))
+               (if (chime-ends-with? base ".tsv")
+                   (string-append (substring base 0 (- (string-length base) 4))
+                                  ".repeats.tsv")
+                   (string-append base ".repeats.tsv"))
+               (string-append (ly:parser-output-name) ".notemap.repeats.tsv"))))))
+
+#(define chime-notemap-repeats-port #f)
+
+#(define (chime-notemap-repeats-write kind context event)
+   ;; One line per volta start / ending / end, so chime-build can unfold
+   ;; the printed heads into playing order (second pass of a repeat uses
+   ;; the same head as the first).
+   (if (not chime-notemap-repeats-port)
+       (begin
+         (set! chime-notemap-repeats-port (open-output-file chime-notemap-repeats-out))
+         (display "kind\tmoment\tbar\trepeat_count\tvolta_numbers\tdir"
+                  chime-notemap-repeats-port)
+         (newline chime-notemap-repeats-port)))
+   (let* ((count (ly:event-property event 'repeat-count #f))
+          (nums (ly:event-property event 'volta-numbers #f))
+          (dir (ly:event-property event 'alternative-dir 'no-dir))
+          (nums-s (if (and nums (list? nums) (not (null? nums)))
+                      (string-join (map (lambda (n) (format #f "~a" n)) nums) ",")
+                      ""))
+          (count-s (if count (format #f "~a" count) ""))
+          ;; alternative-dir is -1, 0 or 1; 0 is the 2nd of 3 endings, not "missing"
+          (dir-s (if (eq? dir 'no-dir) "" (format #f "~a" dir))))
+     (display
+      (string-join
+       (list kind
+             (chime-notemap-moment->string (ly:context-current-moment context))
+             (format #f "~a" (ly:context-property context 'currentBarNumber 0))
+             count-s nums-s dir-s)
+       "\t")
+      chime-notemap-repeats-port)
+     (newline chime-notemap-repeats-port)
+     (force-output chime-notemap-repeats-port)))
+
+#(define (chime-notemap-repeat-engraver context)
+   (make-engraver
+    (listeners
+     ((volta-repeat-start-event engraver event)
+      (chime-notemap-repeats-write "start" context event))
+     ((volta-repeat-end-event engraver event)
+      (chime-notemap-repeats-write "end" context event))
+     ((alternative-event engraver event)
+      (chime-notemap-repeats-write "alt" context event)))))
+
 \layout {
   \context {
     \Voice
     \consists #chime-notemap-engraver
+  }
+  \context {
+    \Score
+    \consists #chime-notemap-repeat-engraver
   }
 }
 

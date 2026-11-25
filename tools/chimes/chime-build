@@ -274,6 +274,9 @@ def main(argv=None):
         heads = chime_notemap.parse_heads(tsv.read_text())
         if not heads:
             fail("no note heads found in %s" % ly.name)
+        repeats_path = chime_notemap.repeats_tsv_path(tsv)
+        repeats = (chime_notemap.parse_repeats(repeats_path.read_text())
+                   if repeats_path.is_file() else None)
         if midi_path:
             midi_bytes = midi_path.read_bytes()
             midi_note = "from the tune's \\midi block"
@@ -285,7 +288,8 @@ def main(argv=None):
         pages_tmp = work / "pages"
         pages = render_pages(pdf, pages_tmp)
         page_sizes = {str(n): list(png_size(p)) for n, p in enumerate(pages, start=1)}
-        notemap = chime_notemap.build(heads, mf, title=title, page_sizes=page_sizes)
+        notemap = chime_notemap.build(heads, mf, title=title, page_sizes=page_sizes,
+                                  repeats=repeats)
 
         print("%s: %d page(s), %d note heads, %d played chords (%d not found on the sheet), "
               "%.1f s at %g bpm; MIDI %s"

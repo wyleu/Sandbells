@@ -38,10 +38,15 @@ SMALL = 200
 PPQ = chime_midi.DEFAULT_PPQ
 BPM_60 = 60
 BPM_120 = 120
-F3, F4, E4, C4, C5, F5, G5, C3 = 53, 65, 64, 60, 72, 77, 79, 48
+F3, F4, E4, D4, C4, C5, F5, G5, C3 = 53, 65, 64, 62, 60, 72, 77, 79, 48
 LOCAL = "127.0.0.1"
 PUBLIC = "8.8.8.8"
 needs_poppler = unittest.skipUnless(HAVE_POPPLER, NEEDS_POPPLER)
+HAVE_LILYPOND = bool(shutil.which("lilypond"))
+needs_lilypond = unittest.skipUnless(HAVE_LILYPOND, "LilyPond is not installed here")
+CHIME_TOOLS = Path(__file__).resolve().parents[2] / "tools" / "chimes"
+NOTEMAP_ILY = CHIME_TOOLS / "chime-notemap.ily"
+Bb3, A3, G3 = 58, 57, 55
 
 
 def quarter(n):
@@ -146,11 +151,108 @@ class ChimeNotemapTests(TestCase):
         with self.assertRaises(chime_notemap.NotemapError):
             chime_notemap.parse_heads("page\tx1\n1\t2\n")
 
+
+    def _chord(self, moment, bar, pitches, fx):
+        heads = [chime_notemap.Head(
+            page=1, fx=fx, fy=0.2 if bar <= 4 else 0.5, fw=0.02, fh=0.02,
+            moment=Fraction(moment), bar=bar, bar_pos=Fraction(0),
+            midi=pitches[0], name="", staff="", length=Fraction(1, 4))]
+        return chime_notemap.PrintedChord(Fraction(moment), tuple(pitches), heads)
+
+    def sandbach_volta(self):
+        """The Sandbach Example shape: 4-bar intro, volta body (bars 5-6),
+        1st ending (7-8), 2nd ending (9-10).  Pitches are the tower range."""
+        # moments 0..21 in printed order; body 9-13, alt1 14-17, alt2 18-21
+        seq = [
+            (1, (F3,)), (1, (A3,)), (1, (C4,)),
+            (2, (F4,)), (2, (E4,)),
+            (3, (D4,)), (3, (C4,)), (3, (Bb3,)),
+            (4, (A3,)),
+            (5, (C4,)), (5, (D4,)), (5, (E4,)),
+            (6, (F4,)), (6, (C4,)),
+            (7, (A3,)), (7, (Bb3,)), (7, (G3,)),
+            (8, (F3,)),
+            (9, (Bb3,)), (9, (G3,)), (9, (E4,)),
+            (10, (F3, F4)),
+        ]
+        printed = [self._chord(i, bar, pits, 0.05 * (i + 1))
+                   for i, (bar, pits) in enumerate(seq)]
+        tsv = (
+            "kind\tmoment\tbar\trepeat_count\tvolta_numbers\tdir\n"
+            "start\t9/1\t5\t2\t\t\n"
+            "alt\t14/1\t7\t\t1\t-1\n"
+            "end\t18/1\t9\t\t\t\n"
+            "alt\t18/1\t9\t\t2\t0\n"
+            "alt\t22/1\t11\t\t\t1\n"
+        )
+        repeats = chime_notemap.parse_repeats(tsv)
+        intro = [F3, A3, C4, F4, E4, D4, C4, Bb3, A3]
+        body = [C4, D4, E4, F4, C4]
+        alt1 = [A3, Bb3, G3, F3]
+        alt2 = [Bb3, G3, E4, (F3, F4)]
+        seq_p = intro + body + alt1 + body + alt2
+        played = [(i, float(i), p if isinstance(p, tuple) else (p,))
+                  for i, p in enumerate(seq_p)]
+        return printed, played, repeats
+
     def test_align_follows_a_repeat_back(self):
         printed = [chime_notemap.PrintedChord(Fraction(i), (p,), []) for i, p in
                    enumerate((C5, F5, F4, G5))]
         played = [(i, float(i), (p,)) for i, p in enumerate((C5, F5, F4, C5, F5, F4, G5))]
         self.assertEqual(chime_notemap.align(played, printed), [0, 1, 2, 0, 1, 2, 3])
+
+    def test_volta_second_pass_bar_6_c4_is_not_the_bar_3_head(self):
+        # Hardware: on the 2nd time through, the dot on bar 6's green 4 (C4)
+        # jumped to the green 4 in bar 3, then went into the 2nd ending.
+        # align() on the folded score still does that (C4-Bb3 is a longer
+        # prefix than C4 then the 1st ending); unfolding the volta first
+        # is what maps the event to the bar 6 head.
+        printed, played, repeats = self.sandbach_volta()
+        where = chime_notemap.align(played, chime_notemap.unfold_printed(printed, repeats))
+        unfolded = chime_notemap.unfold_printed(printed, repeats)
+        ev = unfolded[where[22]]
+        self.assertEqual(ev.pitches, (C4,))
+        self.assertEqual(ev.heads[0].bar, 6)
+        self.assertNotEqual(ev.heads[0].bar, 3)
+        # same printed head as the first-pass bar 6 C4
+        first = unfolded[where[13]]
+        self.assertIs(ev, first)
+        self.assertEqual(ev.heads[0].fx, first.heads[0].fx)
+
+    def test_unfold_printed_replays_the_body_then_each_ending(self):
+        printed, played, repeats = self.sandbach_volta()
+        self.assertEqual(len(repeats), 1)
+        self.assertEqual(repeats[0].count, 2)
+        bars = [c.heads[0].bar for c in chime_notemap.unfold_printed(printed, repeats)]
+        self.assertEqual(bars, [
+            1, 1, 1, 2, 2, 3, 3, 3, 4,
+            5, 5, 5, 6, 6, 7, 7, 7, 8,
+            5, 5, 5, 6, 6, 9, 9, 9, 10,
+        ])
+
+    def test_volta_second_ending_that_starts_like_the_body(self):
+        # 2nd ending starts on C4, same as the repeated body.  After the
+        # 1st ending the MIDI goes back through the body, not into the 2nd
+        # ending.
+        printed = [self._chord(i, bar, (p,), 0.1 * (i + 1)) for i, (bar, p) in
+                   enumerate(((1, C4), (1, D4), (1, E4),
+                              (2, F4), (2, G3),
+                              (3, C4), (3, A3)))]
+        tsv = (
+            "kind\tmoment\tbar\trepeat_count\tvolta_numbers\tdir\n"
+            "start\t0/1\t1\t2\t\t\n"
+            "alt\t3/1\t2\t\t1\t-1\n"
+            "end\t5/1\t3\t\t\t\n"
+            "alt\t5/1\t3\t\t2\t0\n"
+            "alt\t7/1\t4\t\t\t1\n"
+        )
+        repeats = chime_notemap.parse_repeats(tsv)
+        played = [(i, float(i), (p,)) for i, p in
+                  enumerate((C4, D4, E4, F4, G3, C4, D4, E4, C4, A3))]
+        where = chime_notemap.align(played, chime_notemap.unfold_printed(printed, repeats))
+        unfolded = chime_notemap.unfold_printed(printed, repeats)
+        bars = [unfolded[j].heads[0].bar for j in where]
+        self.assertEqual(bars, [1, 1, 1, 2, 2, 1, 1, 1, 3, 3])
 
     def test_tied_to_heads_are_not_matched(self):
         rows = [TSV_HEAD,
@@ -218,6 +320,75 @@ class ChimeNotemapTests(TestCase):
         self.assertEqual(chime_notemap.event_at(events, -0.5), -1)
         self.assertEqual(chime_notemap.event_at(events, 1.0), 1)
         self.assertEqual(chime_notemap.event_at(events, 9), 2)
+
+
+# Same volta shape as tools/chimes/examples/example-minimal.ly, already in
+# the tower range so the test does not need ly2chime's octave fold.
+VOLTA_EXAMPLE_LY = r"""\version "2.24.0"
+\language "english"
+\header { title = "Volta Dot Test" }
+music = {
+  \key f \major
+  \time 3/4
+  \tempo 4 = 70
+  \clef "treble_8"
+  f4 a c' | f'2 e'4 | d'4 c' bf | a2. |
+  \repeat volta 2 {
+    c'4 d' e' | f'2 c'4 |
+  }
+  \alternative {
+    { a4 bf g | f2. | }
+    { bf4 g e' | <f f'>2.~ | q2. | }
+  }
+}
+\score { \new Voice { \music } \layout { } }
+\score { \unfoldRepeats \new Voice { \music } \midi { } }
+"""
+
+
+@needs_lilypond
+class VoltaNotemapLilypondTests(unittest.TestCase):
+    """Build the Sandbach-shaped volta with the real ily and check the map."""
+
+    def test_second_pass_bar_6_c4_maps_to_the_bar_6_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ly = tmp / "volta.ly"
+            ly.write_text(VOLTA_EXAMPLE_LY)
+            env = dict(os.environ, CHIME_NOTEMAP_OUT=str(tmp / "notemap.tsv"))
+            done = subprocess.run(
+                ["lilypond", "-dinclude-settings=%s" % NOTEMAP_ILY,
+                 "-o", str(tmp / "volta"), str(ly)],
+                cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            tsv = tmp / "notemap.tsv"
+            repeats_path = chime_notemap.repeats_tsv_path(tsv)
+            self.assertTrue(tsv.is_file(), "note-head table was not written")
+            self.assertTrue(repeats_path.is_file(), "volta sidecar was not written")
+            midis = list(tmp.glob("*.mid")) + list(tmp.glob("*.midi"))
+            self.assertTrue(midis, "no MIDI from the \\midi block")
+            heads = chime_notemap.parse_heads(tsv.read_text())
+            repeats = chime_notemap.parse_repeats(repeats_path.read_text())
+            self.assertTrue(repeats, repeats_path.read_text())
+            mf = chime_midi.read_midi(midis[0].read_bytes())
+            data = chime_notemap.build(heads, mf, title="Volta Dot Test",
+                                       repeats=repeats)
+        evs = data["events"]
+        self.assertEqual(data["unplaced"], 0)
+        # 2nd pass: after 1st ending F3, body C4 D4 E4 F4 C4; that last C4
+        # is bar 6 beat 3, and must not use the bar 3 C4 head.
+        self.assertGreater(len(evs), 22)
+        ev = evs[22]
+        self.assertEqual(ev["pitches"], [C4], ev)
+        self.assertEqual(ev["bar"], 6, ev)
+        self.assertNotEqual(ev["bar"], 3)
+        first = evs[13]
+        self.assertEqual(first["bar"], 6)
+        self.assertEqual(first["pitches"], [C4])
+        self.assertAlmostEqual(ev["fx"], first["fx"])
+        self.assertAlmostEqual(ev["fy"], first["fy"])
+        # and then the 2nd ending, not back through bar 7
+        self.assertEqual(evs[23]["bar"], 9, evs[23])
 
 
 FAKE_FLUIDSYNTH = """#!%s
