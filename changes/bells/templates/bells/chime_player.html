@@ -38,7 +38,7 @@ image_id (the sheet's <img>) and full ("1" in the full-screen view).
   </div>
   <span id="chime-status" class="chime-status"></span>
   {% if player.bell_problem_count %}
-    <span class="chime-warning" title="{{ player.bell_problems|join:'&#10;' }}">&#9888; {{ player.bell_problem_count }} note{{ player.bell_problem_count|pluralize }} not on the 8 bells</span>
+    <span class="chime-warning" title="{{ player.bell_problems|join:'&#10;' }}">&#9888; {{ player.bell_problem_count }} note{{ player.bell_problem_count|pluralize }} not on the 8 bells. Rebuild with ly2chime.</span>
   {% endif %}
 </div>
 <div id="chime-dot" class="chime-dot" hidden></div>

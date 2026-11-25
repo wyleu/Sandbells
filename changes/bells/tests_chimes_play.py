@@ -38,7 +38,7 @@ SMALL = 200
 PPQ = chime_midi.DEFAULT_PPQ
 BPM_60 = 60
 BPM_120 = 120
-F4, C5, F5, G5, C3 = 65, 72, 77, 79, 48
+F3, F4, E4, C4, C5, F5, G5, C3 = 53, 65, 64, 60, 72, 77, 79, 48
 LOCAL = "127.0.0.1"
 PUBLIC = "8.8.8.8"
 needs_poppler = unittest.skipUnless(HAVE_POPPLER, NEEDS_POPPLER)
@@ -118,15 +118,19 @@ class ChimeMidiTests(TestCase):
     def test_the_sample_midi_from_lilypond(self):
         mf = chime_midi.read_midi(SAMPLE_MIDI.read_bytes())
         self.assertEqual(mf.ppq, PPQ)
-        self.assertTrue(all(n.pitch in chime_notemap.BELLS_8 for n in chime_midi.notes(mf)))
+        pitches = {n.pitch for n in chime_midi.notes(mf)}
+        # built for the older written F5-F4 range; not the tower set F4-F3
+        self.assertTrue(pitches)
+        self.assertFalse(pitches <= set(chime_notemap.BELLS_8))
+        self.assertTrue(pitches <= set(range(F4, F5 + 1)))
 
 
 class ChimeNotemapTests(TestCase):
     def heads(self):
         rows = [TSV_HEAD,
-                tsv_row(1, 10, 5, "0/1", 1, "0/1", C5, "0:0:1"),
-                tsv_row(1, 20, 5, "1/4", 1, "1/4", F5, "3:0:1"),
-                tsv_row(1, 30, 10, "1/2", 1, "1/2", F4, "3:0:0"),
+                tsv_row(1, 10, 5, "0/1", 1, "0/1", C4, "0:0:0"),
+                tsv_row(1, 20, 5, "1/4", 1, "1/4", F4, "3:0:0"),
+                tsv_row(1, 30, 10, "1/2", 1, "1/2", F3, "3:0:-1"),
                 tsv_row(2, 10, 5, "3/4", 1, "3/4", G5, "4:0:1")]
         return chime_notemap.parse_heads("\n".join(rows) + "\n")
 
@@ -177,15 +181,15 @@ class ChimeNotemapTests(TestCase):
         self.assertEqual(problems[0]["pitch"], "C3")
         self.assertIsNone(problems[0]["bar"])
 
-    def test_the_eight_bells_are_f_major_f5_down_to_f4(self):
+    def test_the_eight_bells_are_f_major_f4_down_to_f3(self):
         self.assertEqual([chime_midi.pitch_name(p) for p in chime_notemap.BELLS_8],
-                         ["F5", "E5", "D5", "C5", "Bb4", "A4", "G4", "F4"])
-        self.assertEqual(chime_notemap.BELL_NUMBER[F5], 1)
-        self.assertEqual(chime_notemap.BELL_NUMBER[F4], 8)
+                         ["F4", "E4", "D4", "C4", "Bb3", "A3", "G3", "F3"])
+        self.assertEqual(chime_notemap.BELL_NUMBER[F4], 1)
+        self.assertEqual(chime_notemap.BELL_NUMBER[F3], 8)
 
     def test_build_places_each_played_chord(self):
         heads = self.heads()
-        mf = chime_midi.read_midi(small_midi((C5, F5, F4, G5)))
+        mf = chime_midi.read_midi(small_midi((C4, F4, F3, G5)))
         data = chime_notemap.build(heads, mf, title="T")
         self.assertEqual([(e["page"], round(e["fx"], 2)) for e in data["events"]],
                          [(1, 0.1), (1, 0.2), (1, 0.3), (2, 0.1)])
@@ -204,7 +208,8 @@ class ChimeNotemapTests(TestCase):
 
     def test_the_sample_note_map(self):
         data = chime_notemap.load(SAMPLE_NOTEMAP.read_text())
-        self.assertEqual(data["out_of_set"], [])
+        self.assertEqual(data["out_of_set"], [])          # stored: built for F5-F4
+        self.assertTrue(chime_notemap.problems_from_map(data))
         self.assertEqual(data["unplaced"], 0)
         self.assertTrue(all(e["page"] == 1 for e in data["events"]))
 
@@ -659,19 +664,25 @@ class ChimeTuneMidiFieldTests(ChimesRootMixin, TestCase):
             title="T", source=SimpleUploadedFile("t.png", png_bytes(SMALL, SMALL)), **kw)
 
     def test_out_of_set_midi_notes_are_recorded(self):
-        t = self.make(midi=SimpleUploadedFile("t.mid", small_midi((C5, G5))))
+        t = self.make(midi=SimpleUploadedFile("t.mid", small_midi((F4, G5))))
         self.assertIn("G5 (MIDI 79)", t.bell_problems)
         self.assertEqual(len(t.bell_problems.splitlines()), 1)
 
     def test_a_tune_on_the_bells_has_no_problems(self):
+        t = self.make(midi=SimpleUploadedFile("t.mid", small_midi((F4, E4, F3))))
+        self.assertEqual(t.bell_problems, "")
+
+    def test_an_older_f5_bundle_is_now_out_of_set(self):
         t = self.make(midi=SimpleUploadedFile("t.mid", SAMPLE_MIDI.read_bytes()),
                       notemap=SimpleUploadedFile("n.json", SAMPLE_NOTEMAP.read_bytes()))
-        self.assertEqual(t.bell_problems, "")
+        self.assertTrue(t.bell_problems)
         self.assertEqual(len(t.notemap_data()["events"]), 60)
 
     def test_note_map_problems_name_the_bar(self):
         data = json.loads(SAMPLE_NOTEMAP.read_text())
-        data["out_of_set"] = [{"bar": 3, "beat": 2.0, "pitch": "G5", "midi": G5}]
+        ev = dict(data["events"][0])
+        ev.update(pitches=[G5], bar=3, beat_in_bar=2.0, tick=-1)
+        data["events"] = [ev]
         t = self.make(notemap=SimpleUploadedFile("n.json", json.dumps(data).encode()))
         self.assertIn("bar 3 beat 2: G5", t.bell_problems)
 
@@ -786,7 +797,7 @@ class ChimeBundleLyTests(ChimesRootMixin, TestCase):
         self.assertEqual(t.ly_files(), ["source.ly", "bell-colours.ily"])
         self.assertEqual((t.ly_dir() / "bell-colours.ily").read_text(), ILY_TEXT)
         self.assertIn("LilyPond source", out.getvalue())
-        self.assertNotIn("WARNING", out.getvalue())
+        self.assertIn("Rebuild with ly2chime", out.getvalue())  # older F5-F4 sample
 
     def test_reload_keeps_one_copy_and_takes_a_changed_ly(self):
         folder = add_ly(make_bundle(self.tmp / "b"))
@@ -899,7 +910,9 @@ class ChimePlayerViewTests(ChimesRootMixin, TestCase):
         self.assertContains(r, 'id="chime-dot"')
         self.assertContains(r, 'max="%d"' % chime_player.TEMPO_PERCENT_MAX)
         self.assertContains(r, reverse("chime_notemap", args=[self.tune.slug]))
-        self.assertNotContains(r, "not on the 8 bells")
+        # this sample is an older F5-F4 bundle
+        self.assertContains(r, "not on the 8 bells")
+        self.assertContains(r, "Rebuild with ly2chime")
 
     def test_full_screen_has_the_player_too(self):
         r = self.client.get(reverse("chime_full", args=[self.tune.slug, 1]))
@@ -911,9 +924,9 @@ class ChimePlayerViewTests(ChimesRootMixin, TestCase):
         self.assertNotContains(r, 'id="chime-player"')
 
     def test_out_of_set_tune_shows_a_warning(self):
-        ChimeTune.objects.filter(pk=self.tune.pk).update(bell_problems="a\nb")
         r = self.client.get(reverse("chime_tune", args=[self.tune.slug]))
-        self.assertContains(r, "2 notes not on the 8 bells")
+        self.assertContains(r, "not on the 8 bells")
+        self.assertContains(r, "Rebuild with ly2chime")
 
     def test_notemap_json_is_compact(self):
         r = self.client.get(reverse("chime_notemap", args=[self.tune.slug]))

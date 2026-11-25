@@ -14,6 +14,7 @@ from django.utils.cache import patch_cache_control
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
+from bells import bell_map
 from bells import chime_player
 from bells import chimes as chime_files
 from bells.controls import client_ip, is_local
@@ -56,7 +57,7 @@ def _player_context(tune):
     """What the Play / Stop / tempo bar and the dot need (None: no MIDI)."""
     if not tune.midi:
         return None
-    problems = tune.bell_problems.splitlines()
+    problems = (tune.check_bells() or "").splitlines()
     return {
         "state_url": reverse("chime_player_state"),
         "play_url": reverse("chime_player_play"),
@@ -254,3 +255,41 @@ def chime_player_state(request):
         events = data.get("events") if data else None
         state = chime_player.status(events, now=state["now"])
     return JsonResponse(state)
+
+
+def chime_bells(request):
+    """/chimes/bells/ -- the 8 bells and the live tower channel map.  Read-only."""
+    from django.utils import timezone
+
+    from events import constants as C
+    from events.models import ChannelMap
+
+    try:
+        from zoneinfo import ZoneInfo
+    except ImportError:                    # pragma: no cover
+        from backports.zoneinfo import ZoneInfo
+
+    colours, _src = bell_map.colours()
+    bells = [{"number": number, "midi": midi, "name": name,
+              "colour": colours[number], "usb_channel": bell_map.USB_MIDI_CHANNEL}
+             for number, midi, name in bell_map.BELLS]
+    tz = ZoneInfo(C.DISPLAY_TZ_NAME)
+    channels, seen = [], set()
+    for m in ChannelMap.objects.all().order_by("src", "ch", "-valid_from"):
+        key = (m.src, m.ch)
+        if key in seen:
+            continue
+        seen.add(key)
+        when = timezone.localtime(m.valid_from, tz) if m.valid_from else None
+        channels.append({
+            "src": m.src, "ch": m.ch, "bell": m.bell,
+            "valid_from": when.strftime("%-d %b %Y, %H:%M") if when else "",
+            "note": m.note,
+        })
+    return render(request, "bells/bell_map.html", {
+        "bells": bells, "channels": channels,
+        "range_label": bell_map.range_label(),
+        "usb_channel": bell_map.USB_MIDI_CHANNEL,
+        "tz_name": C.DISPLAY_TZ_NAME,
+    })
+

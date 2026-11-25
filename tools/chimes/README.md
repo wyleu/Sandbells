@@ -28,7 +28,10 @@ On sandbells: `manage.py chime_load <slug>.chime.zip`.
   played chord is matched to its printed chord, jumping back for repeats.
   Without a `\midi` block a MIDI file is made from the printed notes at
   `--tempo` (repeats then play once).
-* **8-bell check (strict):** every note must be one of F5 E5 D5 C5 Bb4 A4 G4 F4
+* **8-bell check (strict):** every sounding note must be one of F4 E4 D4 C4 Bb3 A3 G3 F3
+  (the tower range, same MIDI as sandswing).  ly2chime folds a whole tune by
+  octaves into that range first.  Older F5–F4 bundles read as out of set:
+  rebuild with ly2chime.
   (bells 1-8, `BELLS_8` in `changes/bells/chime_notemap.py`).  Anything else is
   listed with bar, beat and pitch and nothing is written (exit 2) unless
   `--allow`.  Notes are never transposed or bent.

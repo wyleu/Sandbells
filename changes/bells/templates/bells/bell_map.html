@@ -1,0 +1,82 @@
+{% extends "events/base.html" %}
+{% load events_live %}
+{% block title %}Bell mapping — Sandbells{% endblock %}
+{% block menu %}{% top_menu current="bells-map" %}{% endblock %}
+{% block head %}
+<style>
+  .bell-map { max-width: 52rem; }
+  .bell-map h1 { font-size: 2.2rem; margin: 0.4rem 0 0.3rem; }
+  .bell-map .lead { font-size: 1.25rem; margin: 0 0 1.2rem; line-height: 1.4; }
+  .bell-map h2 { font-size: 1.7rem; margin: 1.6rem 0 0.6rem; }
+  .bell-map table { width: 100%; font-size: 1.45rem; }
+  .bell-map th, .bell-map td { padding: 0.45rem 0.7rem; border-bottom: 1px solid #333; }
+  .bell-map th { font-size: 1.1rem; }
+  .bell-map .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bell-map .swatch { display: inline-block; width: 1.3em; height: 1.3em;
+                      border-radius: 0.25em; vertical-align: -0.2em;
+                      margin-right: 0.45em; border: 1px solid #000; }
+  .bell-map .empty { font-size: 1.25rem; opacity: 0.75; }
+  .bell-map .note { font-size: 1.1rem; opacity: 0.75; margin-top: 0.8rem; }
+</style>
+{% endblock %}
+{% block main %}
+<div class="bell-map">
+  <h1>Bell mapping</h1>
+  <p class="lead">The eight bells, from 1 (treble) to 8 (tenor).
+    The notes are {{ range_label }}.
+    Every bell is sent on USB MIDI channel {{ usb_channel }}.</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Bell</th>
+        <th>Colour</th>
+        <th>Note</th>
+        <th class="num">MIDI note</th>
+        <th class="num">USB MIDI channel</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in bells %}
+      <tr>
+        <td class="num">{{ b.number }}</td>
+        <td><span class="swatch" style="background: {{ b.colour }}"></span></td>
+        <td>{{ b.name }}</td>
+        <td class="num">{{ b.midi }}</td>
+        <td class="num">{{ b.usb_channel }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Tower channels</h2>
+  <p class="lead">Which tower channel is wired to which bell. This is set in the admin; it is not the USB MIDI channel.</p>
+  {% if channels %}
+  <table>
+    <thead>
+      <tr>
+        <th>Source</th>
+        <th class="num">Tower channel</th>
+        <th class="num">Bell</th>
+        <th>From</th>
+        <th>Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in channels %}
+      <tr>
+        <td>{{ c.src }}</td>
+        <td class="num">{{ c.ch }}</td>
+        <td class="num">{% if c.bell %}{{ c.bell }}{% else %}unmapped{% endif %}</td>
+        <td>{{ c.valid_from }}</td>
+        <td>{{ c.note }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="note">Times are {{ tz_name }}.</p>
+  {% else %}
+  <p class="empty">No tower channels are mapped yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

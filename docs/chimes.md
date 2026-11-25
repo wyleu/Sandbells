@@ -95,7 +95,9 @@ when named in `soundfont`; spaces in the path are fine.
 * Build the files on the desk Pi with `tools/chimes/chime-build` (see
   `tools/chimes/README.md`), then `manage.py chime_load <slug>.chime.zip`.
   The admin also takes a MIDI file and a `notemap.json` per tune.
-* **8 bells, strict:** a tune with notes other than F5 E5 D5 C5 Bb4 A4 G4 F4
+* **8 bells, strict:** a tune with notes other than F4 E4 D4 C4 Bb3 A3 G3 F3
+  (the tower range, same MIDI as sandswing).  Older F5–F4 bundles read as
+  out of set: rebuild with ly2chime and load again.
   shows a warning in the admin (list column "8 bells", and the notes with
   bar and beat on the tune) and on the player.
 * One player at a time: Play stops whatever is playing.  The driver

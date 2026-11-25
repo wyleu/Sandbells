@@ -13,7 +13,8 @@ with pdftoppm (the same as Sandbells does), reads the MIDI, and writes
                               pages/page-001.png ...  (overlay/ with --overlay)
     OUTDIR/<slug>.chime.zip   the same, for  manage.py chime_load <zip>
 
-Every note is checked against the 8 Sandbach bells (F5 down to F4).  Any
+Every note is checked against the 8 Sandbach bells (F4 down to F3, the tower
+range, same MIDI as sandswing).  Any
 other note is listed with its bar, beat and pitch, and nothing is written
 (exit 2) unless --allow is given.  Notes are never transposed or bent.
 

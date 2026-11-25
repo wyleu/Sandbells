@@ -27,19 +27,22 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 try:                                   # inside Django: bells.chime_midi
+    from . import bell_map
     from . import chime_midi
 except ImportError:                    # chime-build: plain module on sys.path
+    import bell_map
     import chime_midi
 
 NOTEMAP_FORMAT = "sandbells-chime-notemap"
 NOTEMAP_VERSION = 1
 
-# The Sandbach handbells: bell 1 (treble) to bell 8 (tenor), one octave of
-# F major, F5 down to F4.  From the bell numbers the tunes print over each
-# note (boars-head-carol.ly: "1" over f'', "8" over f').  Strict: a note is
-# a bell only at exactly this pitch, no octave folding, no transposition.
-BELLS_8 = (77, 76, 74, 72, 70, 69, 67, 65)
-BELL_NUMBER = {pitch: n for n, pitch in enumerate(BELLS_8, start=1)}
+# The Sandbach bells: bell 1 (treble) to bell 8 (tenor), one octave of
+# F major, F4 down to F3.  The one table is bells.bell_map (same MIDI
+# numbers as sandswing ring.NOTES).  Strict: a note is a bell only at
+# exactly this pitch.  ly2chime may fold a whole tune by octaves into this
+# range first; chime-build then checks the sounding pitches.
+BELLS_8 = bell_map.MIDI_NOTES
+BELL_NUMBER = dict(bell_map.MIDI_TO_BELL)
 
 QUARTERS_PER_WHOLE = chime_midi.QUARTERS_PER_WHOLE
 FIRST_BEAT = 1
@@ -197,6 +200,29 @@ def describe_problem(p: dict) -> str:
     where = ("bar %s beat %g" % (p["bar"], p["beat"]) if p.get("bar") is not None
              else "%.2f s into the MIDI" % p.get("sec", 0))
     return "%s: %s (MIDI %d) is not one of the 8 bells" % (where, p["pitch"], p["midi"])
+
+
+def problems_from_map(data: dict, bells=BELLS_8) -> list:
+    """Out-of-set sounding pitches in a note map, against the current 8 bells.
+
+    Older maps were built for the written F5-F4 range and may have an empty
+    out_of_set list; this always re-checks the played pitches.
+    """
+    allowed = set(bells)
+    problems, seen = [], set()
+    for ev in data.get("events") or []:
+        for midi in ev.get("pitches") or []:
+            key = (ev.get("tick"), ev.get("bar"), ev.get("beat_in_bar"), midi)
+            if midi not in allowed and key not in seen:
+                seen.add(key)
+                problems.append({
+                    "bar": ev.get("bar"),
+                    "beat": ev.get("beat_in_bar"),
+                    "pitch": chime_midi.pitch_name(midi),
+                    "midi": midi,
+                    "staff": "midi" if ev.get("page") is None else "",
+                })
+    return problems
 
 
 def build(heads: list, mf: "chime_midi.MidiFile", title: str = "",

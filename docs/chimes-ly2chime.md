@@ -58,8 +58,16 @@ Then, on the kiosk: `manage.py chime_load <slug>.chime.zip`.
 
 1. LilyPond reads the file: errors and bar-check warnings are shown with
    their line number, in plain words, then LilyPond's own words.
-2. Every note is one of the 8 bells (F5=1 E5=2 D5=3 C5=4 Bb4=5 A4=6 G4=7
-   F4=8), as chime-build checks.  A note that is not is listed with its line.
+2. The whole tune is folded by whole octaves into the tower range (F4=1 E4=2
+   D4=3 C4=4 Bb3=5 A3=6 G3=7 F3=8, the same MIDI notes as sandswing).  The
+   shift applied is printed.  If no single shift puts every bell-class note
+   in range, the leftovers are listed and no per-note guess is made.
+   Accidentals off the F-major bell scale (B, C sharp, and so on) are never
+   auto-changed: they keep their written pitch and duration, are marked with
+   a grey cross and a "?", and stay in the MIDI and the note map so the
+   player dot keeps time.  Each one is listed with bar, beat and line, and
+   an advice line (nearest bell, or change it to a rest in Frescobaldi, or
+   leave the placeholder).  chime-build then checks the sounding pitches.
    A bell note spelled another way (A# for Bb) is reported, because it would
    not be coloured.
 3. chime-build checks again, and checks the sheet is one page.
@@ -68,19 +76,23 @@ Then, on the kiosk: `manage.py chime_load <slug>.chime.zip`.
 |---|---|
 | 0 | done |
 | 1 | LilyPond cannot read it, no music found, `\version` too new, or the sheet would replace a file edited by hand (`--force`) |
-| 2 | notes not on the 8 bells; nothing written (`--allow` goes on anyway) |
+| 2 | notes not on the 8 bells after folding; nothing written (`--allow` goes on with marked placeholders) |
 | 3 | more than one page (from chime-build; `--pages-ok` builds anyway) |
 
 The same numbers as chime-build.
 
 ### The sheet it writes
 
-The bell numbers are not typed in: a small Scheme function in the sheet works
-them out from the notes when LilyPond runs, so they stay right when a note is
-changed in Frescobaldi.  A chord shows e.g. `1/8`; a tied note and a grace
-note get no number.  The final bar line is added unless the tune ends on a
-repeat sign.  `bell-colours.ily` must be next to the sheet to open it in
-Frescobaldi (`tunes/ly/` has it).
+The written sheet uses sounding pitches in the tower range F4..F3, with
+`\clef "treble_8"` (sounds an octave below the written staff position) so
+the heads sit where F5..F4 sat on concert treble.  Colouring, bell-number
+lyrics and the note map all use that sounding pitch.  The bell numbers are
+not typed in: a small Scheme function in the sheet works them out from the
+notes when LilyPond runs, so they stay right when a note is changed in
+Frescobaldi.  A chord shows e.g. `1/8`; a tied note and a grace note get no
+number.  The final bar line is added unless the tune ends on a repeat sign.
+`bell-colours.ily` must be next to the sheet to open it in Frescobaldi
+(`tunes/ly/` has it).
 
 Running ly2chime again on the same plain file leaves an unchanged sheet as it
 is.  If the sheet was edited by hand since ly2chime made it, ly2chime will

@@ -28,8 +28,10 @@ as boars-head-carol.ly, or ly2chime's own output) is accepted: its \\score,
 Steps:
   1. Checks it is a LilyPond file this LilyPond (2.24) can read: errors and
      bar-check warnings are shown with their line numbers.  Stops on errors.
-  2. Checks every note is one of the 8 bells (F5=1 E5=2 D5=3 C5=4 Bb4=5 A4=6
-     G4=7 F4=8), as chime-build does, with the line of each note that is not.
+  2. Folds the whole tune by whole octaves into the tower range (F4=1 E4=2
+     D4=3 C4=4 Bb3=5 A3=6 G3=7 F3=8, same MIDI as sandswing), then checks
+     every sounding note is one of those 8 bells, with bar, beat and line.
+     Accidentals off the F-major bell scale are never auto-changed.
   3. Writes the coloured sheet: the front-page bell colours (bell-colours.ily),
      the bell number above each note (worked out by LilyPond from the notes,
      so they stay right when the notes are edited), A4 landscape, staff size
@@ -64,6 +66,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "changes" / "bells"))
 
+import bell_map                                  # noqa: E402
 import chime_marker                              # noqa: E402
 import zss2ly                                    # noqa: E402
 
@@ -90,10 +93,9 @@ LILY_OCTAVE_0 = 4                                # LilyPond octave 0 = C4..B4
 DATE_FORMAT = "%Y-%m-%d %H:%M %Z"
 STEP_NAMES = "CDEFGAB"
 ALTERATION_SIGNS = {-1.0: "bb", -0.5: "b", 0.0: "", 0.5: "#", 1.0: "##"}
-BELLS = zss2ly.BELLS                             # MIDI -> bell number, F5=1 .. F4=8
+BELLS = dict(bell_map.MIDI_TO_BELL)              # MIDI -> bell number, F4=1 .. F3=8
 # The 8 bells as LilyPond spells them for bell-colours.ily: (octave, step, alteration)
-BELL_SPELLINGS = {77: (1, 3, 0.0), 76: (1, 2, 0.0), 74: (1, 1, 0.0), 72: (1, 0, 0.0),
-                  70: (0, 6, -0.5), 69: (0, 5, 0.0), 67: (0, 4, 0.0), 65: (0, 3, 0.0)}
+BELL_SPELLINGS = bell_map.spellings()
 
 # Top-level commands that are decoration (left out) or kept as they are.
 DECORATION_BLOCKS = ("score", "book", "bookpart", "paper", "layout", "midi")
@@ -141,13 +143,23 @@ PLAIN_MESSAGES = (
 # Scheme shared by the check file and the sheet: which syllable each printed
 # note gets from \lyricsto (ties and grace notes take none, \repeat unfold
 # repeats), and the bell numbers as lyrics.  By MIDI pitch, like chime-build.
-NUMBERS_SCHEME = r"""% Bell numbers above the notes, worked out from the notes themselves
+NUMBERS_SCHEME_TEMPLATE = r"""% Bell numbers above the notes, worked out from the notes themselves
 % (written by tools/chimes/ly2chime): one number per printed note or chord,
 % the way \lyricsto counts them (no number on a tied note or a grace note;
 % \repeat unfold counts each time; a chord shows e.g. 1/8).
 #(define sandchime-bell-of-midi
-   '((77 . 1) (76 . 2) (74 . 3) (72 . 4) (70 . 5) (69 . 6) (67 . 7) (65 . 8)))
+   @BELL_TABLE@)
 #(define (sandchime-midi p) (+ 60 (ly:pitch-semitones p)))
+#(define sandchime-placeholder-grey (rgb-color 0.45 0.45 0.45))
+% Off-bell accidentals: keep the written pitch and duration, grey cross, "?".
+#(define (color-notehead grob)
+   (let* ((p (ly:event-property (event-cause grob) 'pitch))
+          (b (assv (sandchime-midi p) sandchime-bell-of-midi)))
+     (if b
+         (if (defined? 'pitch-to-color) (pitch-to-color p) #f)
+         (begin
+           (ly:grob-set-property! grob 'style 'cross)
+           sandchime-placeholder-grey))))
 #(define (sandchime-tied? m)
    (any (lambda (a) (music-is-of-type? a 'tie-event))
         (append (ly:music-property m 'articulations)
@@ -157,7 +169,7 @@ NUMBERS_SCHEME = r"""% Bell numbers above the notes, worked out from the notes t
    (string-join
     (map (lambda (m)
            (let ((b (assv m sandchime-bell-of-midi)))
-             (if b (number->string (cdr b)) (format #f "?~a" m))))
+             (if b (number->string (cdr b)) "?")))
          (sort (delete-duplicates
                 (map (lambda (n) (sandchime-midi (ly:music-property n 'pitch))) notes))
                >))
@@ -237,23 +249,79 @@ bellNumbers =
          (sandchime-syllables music))))
 """
 
-# Only in the check file: one log line per note (grace and tied notes too).
+def numbers_scheme():
+    """Scheme for the sheet and the check file: the bell table, placeholders, lyrics."""
+    return NUMBERS_SCHEME_TEMPLATE.replace("@BELL_TABLE@", bell_map.scheme_bell_of_midi())
+
+
+NUMBERS_SCHEME = numbers_scheme()
+
+
+# Only in the check file: one log line per note (grace and tied notes too),
+# with bar and beat from the running time signature (default 4/4 until \\time).
 REPORT_SCHEME = r"""#(define (ly2chime-report music)
-   (sandchime-walk
-    music
-    (lambda (notes m)
-      (for-each
-       (lambda (n)
-         (let* ((p (ly:music-property n 'pitch))
-                (o (ly:music-property n 'origin))
-                (where (if (ly:input-location? o)
-                           (ly:input-file-line-char-column o) '("?" 0 0 0))))
-           (ly:message "@TAG@\t~a\t~a\t~a\t~a\t~a\t~a\t~a"
-                       (sandchime-midi p) (ly:pitch-octave p) (ly:pitch-notename p)
-                       (exact->inexact (ly:pitch-alteration p))
-                       (car where) (cadr where) (cadddr where))))
-       notes))
-    #t))
+   (let ((mom 0) (ts-num 4) (ts-den 4))
+     (define (bar-of)
+       (let* ((barlen (if (zero? ts-den) 1 (/ ts-num ts-den)))
+              (b (+ 1 (inexact->exact (floor (/ mom barlen)))))
+              (into (- mom (* (- b 1) barlen)))
+              (beat (+ 1.0 (* into ts-den))))
+         (cons b beat)))
+     (define (take-time! m)
+       (let ((d (ly:music-property m 'duration)))
+         (if (ly:duration? d)
+             (set! mom (+ mom (ly:moment-main (ly:duration-length d)))))))
+     (define (maybe-time! m)
+       (let ((fr (ly:music-property m 'fraction #f)))
+         (cond
+          ((and (pair? fr) (number? (car fr)))
+           (set! ts-num (car fr))
+           (set! ts-den (cdr fr)))
+          ((eq? (ly:music-property m 'name) 'TimeSignatureMusic)
+           (let ((n (ly:music-property m 'numerator #f))
+                 (d (ly:music-property m 'denominator #f)))
+             (if (and n d)
+                 (begin (set! ts-num n) (set! ts-den d))))))))
+     (define (log-note n bar beat)
+       (let* ((p (ly:music-property n 'pitch))
+              (o (ly:music-property n 'origin))
+              (where (if (ly:input-location? o)
+                         (ly:input-file-line-char-column o) '("?" 0 0 0))))
+         (ly:message "@TAG@\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a"
+                     (sandchime-midi p) (ly:pitch-octave p) (ly:pitch-notename p)
+                     (exact->inexact (ly:pitch-alteration p))
+                     (car where) (cadr where) (cadddr where)
+                     bar beat)))
+     (define (walk m grace?)
+       (maybe-time! m)
+       (let ((name (ly:music-property m 'name)))
+         (cond
+          ((and (eq? name 'GraceMusic) (not grace?)) #f)
+          ((music-is-of-type? m 'event-chord)
+           (let ((notes (filter (lambda (e) (music-is-of-type? e 'note-event))
+                                (ly:music-property m 'elements)))
+                 (bb (bar-of)))
+             (for-each (lambda (n) (log-note n (car bb) (cdr bb))) notes)
+             (if (not grace?)
+                 (take-time! (if (pair? notes) (car notes) m)))))
+          ((music-is-of-type? m 'note-event)
+           (let ((bb (bar-of)))
+             (log-note m (car bb) (cdr bb))
+             (if (not grace?) (take-time! m))))
+          ((or (music-is-of-type? m 'rest-event)
+               (music-is-of-type? m 'multi-measure-rest)
+               (music-is-of-type? m 'skip-event))
+           (if (not grace?) (take-time! m)))
+          ((eq? name 'UnfoldedRepeatedMusic)
+           (let ((e (ly:music-property m 'element)))
+             (do ((i 0 (1+ i))) ((>= i (ly:music-property m 'repeat-count)))
+               (if (ly:music? e) (walk e grace?)))
+             (for-each (lambda (x) (walk x grace?)) (ly:music-property m 'elements))))
+          (else
+           (let ((e (ly:music-property m 'element)))
+             (if (ly:music? e) (walk e grace?))
+             (for-each (lambda (x) (walk x grace?)) (ly:music-property m 'elements)))))))
+     (walk (expand-repeat-chords! (list 'rhythmic-event) (ly:music-deep-copy music)) #t)))
 """.replace("@TAG@", NOTE_LOG_TAG)
 
 
@@ -766,6 +834,50 @@ def note_name(octave, step, alteration):
     return "%s%s%d" % (STEP_NAMES[step], sign, octave + LILY_OCTAVE_0)
 
 
+def folded_name(n, shift):
+    """The printed name of a logged note after a whole-tune octave shift."""
+    return note_name(n["octave"] + (shift or 0) // bell_map.OCTAVE, n["step"], n["alt"])
+
+
+def concert_treble_to_8(text):
+    """Rewrite concert treble as treble_8 so folded F4..F3 sit on the staff."""
+    text = re.sub(r'\\clef\s+"treble"', r'\\clef "treble_8"', text)
+    text = re.sub(r'\\clef\s+treble\b', r'\\clef "treble_8"', text)
+    return text
+
+
+def nearest_advice(midi):
+    rows = bell_map.nearest_bells(midi)
+    bits = []
+    for dist, number, name, _m in rows:
+        if dist == 1:
+            bits.append("%s (bell %d), one semitone away" % (name, number))
+        elif dist == 0:
+            bits.append("%s (bell %d)" % (name, number))
+        else:
+            bits.append("%s (bell %d), %d semitones away" % (name, number, dist))
+    if len(bits) == 1:
+        lead = "nearest is " + bits[0]
+    else:
+        lead = "nearest are " + " and ".join(bits)
+    return ("advice: %s. Or change it to a rest in Frescobaldi. "
+            "Or leave it as the marked placeholder (grey cross, ?)." % lead)
+
+
+def where_on_the_page(n):
+    """bar, beat and line:col, skipping any part that was not logged."""
+    bits = []
+    if n.get("bar"):
+        beat = n.get("beat")
+        if beat is None:
+            bits.append("bar %d" % n["bar"])
+        else:
+            beat_s = ("%g" % beat).replace(".0", "") if float(beat) == int(beat) else ("%g" % beat)
+            bits.append("bar %d beat %s" % (n["bar"], beat_s))
+    bits.append("line %d, column %d" % (n["line"], n["col"] + 1))
+    return ", ".join(bits)
+
+
 def check_text_file(tune, music_name, minimal_path):
     """The check file: the input (decoration blanked) plus a score of the
     melody, logging every note."""
@@ -777,18 +889,25 @@ def check_text_file(tune, music_name, minimal_path):
 
 
 # --------------------------------------------------------------- the sheet
-def sheet_body(tune, title, tempo, version_text):
-    music = tune.music_text
+def sheet_body(tune, title, tempo, version_text, shift=0):
+    music = concert_treble_to_8(tune.music_text)
     lines = []
     lines.append('\\version "%s"' % version_text)
     if tune.language:
         lines.append(tune.language)
     lines.append("#(set-global-staff-size %d)" % zss2ly.HOUSE_STAFF_SIZE)
-    lines.append("% Bell numbers: F5=1 E5=2 D5=3 C5=4 Bb4=5 A4=6 G4=7 F4=8.")
+    lines.append("%% Bell numbers: %s (MIDI %s), same as sandswing ring.NOTES."
+                 % (bell_map.range_label(),
+                    " ".join(str(m) for m in bell_map.MIDI_NOTES)))
     lines.append("% Made from a plain .ly by tools/chimes/ly2chime.  The colours and the")
-    lines.append("% bell numbers follow the notes by themselves: to change the tune, edit")
-    lines.append("% the music between the two \"sandchime: music\" lines (or the plain .ly")
-    lines.append("% it came from) and build again.")
+    lines.append("% bell numbers follow the sounding pitches.  The clef is treble_8 so")
+    lines.append("% F4..F3 sit on the staff where F5..F4 sat on concert treble; MIDI and")
+    lines.append("% the note map use the sounding tower pitches.")
+    if shift:
+        lines.append("%% Folded %+d semitones into the tower range %s."
+                     % (shift, bell_map.range_label()))
+    lines.append("% To change the tune, edit the music between the two \"sandchime: music\"")
+    lines.append("% lines (or the plain .ly it came from) and build again.")
     lines.append("")
     lines.append(tune.header(title))
     lines.append('\\include "%s"' % COLOURS_ILY)
@@ -798,39 +917,40 @@ def sheet_body(tune, title, tempo, version_text):
     lines.append("")
     lines.append("% ---- sandchime: music, from " + tune.name + " ----")
     for kind, seg in tune.kept_items:
-        lines.append(seg)
+        lines.append(concert_treble_to_8(seg))
     lines.append("% ---- sandchime: end of the music ----")
     lines.append("")
-    prelude = ["  \\override NoteHead.color = #color-notehead"]
-    if "\\clef" not in music:
-        prelude.append("  \\clef treble")
+    prelude = ["  \\override NoteHead.color = #color-notehead",
+               '  \\clef "treble_8"']
     if "\\key" not in music:
         prelude.append("  \\key f \\major")
     if "\\numericTimeSignature" not in music:
         prelude.append("  \\numericTimeSignature")
-    end = ["  \\bellEnd \\%s" % tune.music_name]
-    lines.append("%s = {\n%s\n  \\%s\n%s}" % (
-        OUR_TUNE, "\n".join(prelude), tune.music_name, "".join(e + "\n" for e in end)))
+    inner = "\\%s" % tune.music_name
+    cmd = bell_map.lily_transpose(shift)
+    if cmd:
+        inner = "%s { %s }" % (cmd, inner)
+    end = "  \\bellEnd \\%s\n" % tune.music_name
+    lines.append("%s = {\n%s\n  %s\n%s}" % (
+        OUR_TUNE, "\n".join(prelude), inner, end))
     lines.append("")
-    lines.append('''\\score {
-  <<
-  \\new Staff = "bells" \\with {
-  instrumentName = "Bells"
-  midiInstrument = "tubular bells"
-  }
-  \\new Voice = "bells" \\%(t)s
-  \\new Lyrics \\with { alignAboveContext = "bells" } {
-    \\lyricsto "bells" { \\%(f)s \\%(t)s }
-  }
-  >>
-  \\layout { }
-}
-\\score {
-  \\unfoldRepeats { \\%(t)s }
-  \\midi {
-    \\tempo 4=%(bpm)d
-  }
-}''' % {"t": OUR_TUNE, "f": OUR_FUNCTION, "bpm": int(round(tempo))})
+    lines.append("\\score {\n  <<\n  \\new Staff = \"bells\" \\with {\n"
+                 "  instrumentName = \"Bells\"\n"
+                 "  midiInstrument = \"tubular bells\"\n"
+                 "  }\n"
+                 "  \\new Voice = \"bells\" \\%(t)s\n"
+                 "  \\new Lyrics \\with { alignAboveContext = \"bells\" } {\n"
+                 "    \\lyricsto \"bells\" { \\%(f)s \\%(t)s }\n"
+                 "  }\n"
+                 "  >>\n"
+                 "  \\layout { }\n"
+                 "}\n"
+                 "\\score {\n"
+                 "  \\unfoldRepeats { \\%(t)s }\n"
+                 "  \\midi {\n"
+                 "    \\tempo 4=%(bpm)d\n"
+                 "  }\n"
+                 "}" % {"t": OUR_TUNE, "f": OUR_FUNCTION, "bpm": int(round(tempo))})
     return "\n".join(lines) + "\n"
 
 
@@ -946,6 +1066,7 @@ def main(argv=None):
         tempo = tune.midi_tempo or DEFAULT_TEMPO_BPM
     src_lines = text.splitlines()
     includes = [HERE, src.parent]
+    applied = 0
 
     with tempfile.TemporaryDirectory(prefix="ly2chime-") as tmp:
         work = Path(tmp)
@@ -973,33 +1094,61 @@ def main(argv=None):
         for l in log:
             if l.startswith(NOTE_LOG_TAG + "\t"):
                 f = l.split("\t")
-                notes.append(dict(midi=int(f[1]), octave=int(f[2]), step=int(f[3]),
-                                  alt=float(f[4]), line=int(f[6]), col=int(f[7]),
-                                  where=Path(f[5]).name))
+                rec = dict(midi=int(f[1]), octave=int(f[2]), step=int(f[3]),
+                           alt=float(f[4]), line=int(f[6]), col=int(f[7]),
+                           where=Path(f[5]).name, bar=None, beat=None)
+                if len(f) > 9:
+                    rec["bar"] = int(float(f[8]))
+                    rec["beat"] = float(f[9])
+                notes.append(rec)
         if not notes:
             fail("no notes found in %s (music: %s)" % (src.name, tune.music_name))
-        off = [n for n in notes if n["midi"] not in BELLS]
-        spelled = [n for n in notes if n["midi"] in BELLS and
-                   (n["octave"], n["step"], n["alt"]) != BELL_SPELLINGS[n["midi"]]]
+        shift = bell_map.fold_shift(n["midi"] for n in notes)
         print("  %d notes, %s, tune: %s%s" % (
             len(notes), "%d warning(s)" % warnings if warnings else "no warnings",
             tune.music_name, ", title: %s" % title))
+        if shift is None:
+            print("  no single octave shift puts every bell note in the tower range (%s)"
+                  % bell_map.range_label())
+            leftover = [n for n in notes if bell_map.is_bell_pitch_class(n["midi"])]
+            print("  leftovers (bell-pitch-class notes; not guessed one by one):")
+            for n in leftover[:REPORT_MAX_LINES]:
+                print("    %s: %s (MIDI %d)" % (where_on_the_page(n),
+                                                note_name(n["octave"], n["step"], n["alt"]),
+                                                n["midi"]))
+            if len(leftover) > REPORT_MAX_LINES:
+                print("    ... and %d more" % (len(leftover) - REPORT_MAX_LINES))
+            applied = 0
+        elif shift == 0:
+            print("  already in the tower range (%s); no octave fold" % bell_map.range_label())
+            applied = 0
+        else:
+            print("  folded %+d semitones into the tower range (%s)"
+                  % (shift, bell_map.range_label()))
+            applied = shift
+        for n in notes:
+            n["folded"] = n["midi"] + applied
+        spelled = [n for n in notes if n["folded"] in BELLS and
+                   (n["octave"] + applied // bell_map.OCTAVE, n["step"], n["alt"])
+                   != BELL_SPELLINGS[n["folded"]]]
         for n in spelled[:REPORT_MAX_LINES]:
-            want = BELL_SPELLINGS[n["midi"]]
-            print("  warning, line %d: %s is bell %d but is spelled differently, so it will "
+            want = BELL_SPELLINGS[n["folded"]]
+            print("  warning, %s: %s is bell %d but is spelled differently, so it will "
                   "not be coloured; write it as %s" % (
-                      n["line"], note_name(n["octave"], n["step"], n["alt"]),
-                      BELLS[n["midi"]], note_name(want[0], want[1], want[2])))
-        if off:
-            print("NOT ON THE 8 BELLS (F5 E5 D5 C5 Bb4 A4 G4 F4):")
+                      where_on_the_page(n), folded_name(n, applied),
+                      BELLS[n["folded"]], note_name(want[0], want[1], want[2])))
+        off = [n for n in notes if n["folded"] not in BELLS]
+        if off or shift is None:
+            print("NOT ON THE 8 BELLS (%s):" % bell_map.range_label())
             for n in off[:REPORT_MAX_LINES]:
-                print("  line %d, column %d: %s" % (n["line"], n["col"] + 1, note_name(
-                    n["octave"], n["step"], n["alt"])))
+                print("  %s: %s" % (where_on_the_page(n), folded_name(n, applied)))
+                print("    " + nearest_advice(n["folded"]))
             if len(off) > REPORT_MAX_LINES:
                 print("  ... and %d more" % (len(off) - REPORT_MAX_LINES))
             if not args.allow:
-                fail("%d note(s) are not on the bells; change them, or use --allow to go on "
-                     "anyway (nothing written)" % len(off), EXIT_OUT_OF_SET)
+                fail("%d note(s) are not on the bells; change them in Frescobaldi, "
+                     "or use --allow to go on with marked placeholders "
+                     "(nothing written)" % len(off), EXIT_OUT_OF_SET)
         else:
             print("  all notes are on the 8 bells")
         if args.check_only:
@@ -1010,7 +1159,7 @@ def main(argv=None):
     dest = Path(args.ly_out).expanduser().resolve() if args.ly_out else TUNES_LY / (slug + ".ly")
     if dest == src:
         fail("the sheet would be written over the input file; give --ly-out another name")
-    body = sheet_body(tune, title, tempo, version_text)
+    body = sheet_body(tune, title, tempo, version_text, shift=applied)
     now = datetime.datetime.now().astimezone().strftime(DATE_FORMAT)
     new_text = chime_marker.stamp(body, TOOL, TOOL_VERSION, src.name, sha256_bytes(raw), now)
     write = True

@@ -394,8 +394,10 @@ class ChimeTune(models.Model):
         (bar and beat) when there is one, else from the MIDI.  '' when all fit."""
         data = self.notemap_data()
         if data is not None:
+            # Re-check against the current 8 bells (older F5-F4 maps may
+            # have an empty stored out_of_set).
             return "\n".join(chime_notemap.describe_problem(p)
-                             for p in data.get("out_of_set") or [])
+                             for p in chime_notemap.problems_from_map(data))
         if not self.midi:
             return ""
         try:

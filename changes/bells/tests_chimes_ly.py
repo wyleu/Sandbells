@@ -146,8 +146,10 @@ class Ly2chimeReadingTests(unittest.TestCase):
         for want in ('\\include "bell-colours.ily"', "#(set-global-staff-size 48)",
                      '#(set-paper-size "a4landscape")', "page-count = 1",
                      "ragged-last-bottom = ##f", '\\lyricsto "bells" { \\bellNumbers \\bellTune }',
-                     "\\tempo 4=70", "\\override NoteHead.color = #color-notehead"):
+                     "\\tempo 4=70", "\\override NoteHead.color = #color-notehead",
+                     '\\clef "treble_8"'):
             self.assertIn(want, body)
+        self.assertNotIn(r"\transpose", body)   # f' is already F4, no fold
 
 
 TEMPO_MUSIC = ('\\version "2.24.0"\n\\language "english"\n'
@@ -232,6 +234,7 @@ class Ly2chimeCheckTests(unittest.TestCase):
         code, out = self.run_check('\\version "2.24.0"\n\\language "english"\n'
                                    "melody = { a'4 bf' c'' <f' f''> }\n")
         self.assertEqual(code, 0, out)
+        self.assertIn("folded -12 semitones", out)
         self.assertIn("all notes are on the 8 bells", out)
 
     def test_syntax_error(self):
@@ -244,7 +247,9 @@ class Ly2chimeCheckTests(unittest.TestCase):
                                    "melody = {\n a'4 b'4 }\n")
         self.assertEqual(code, 2, out)
         self.assertIn("line 4", out)
-        self.assertIn("B4", out)
+        self.assertIn("B3", out)          # folded with the A down an octave
+        self.assertIn("advice:", out)
+        self.assertIn("grey cross", out)
 
 
 class LyHistoryTestsBase(ChimesRootMixin, TestCase):
@@ -397,3 +402,68 @@ class LyHistoryTests(LyHistoryTestsBase):
         t.delete()
         self.assertFalse(folder.exists())
         self.assertEqual(ChimeLyVersion.objects.count(), 0)
+
+
+class BellMapTests(TestCase):
+    """The one table: tower F4..F3, same MIDI as ingest."""
+
+    def test_the_table_matches_ingest(self):
+        from bells import bell_map
+        from events import constants as C
+        self.assertEqual(dict(bell_map.MIDI_NOTE_TO_CH), dict(C.MIDI_NOTE_TO_CH))
+        self.assertEqual(bell_map.USB_MIDI_CHANNEL, C.MIDI_CHANNEL)
+        self.assertEqual(bell_map.MIDI_NOTES, (65, 64, 62, 60, 58, 57, 55, 53))
+        self.assertEqual(bell_map.NAMES[1], "F4")
+        self.assertEqual(bell_map.NAMES[8], "F3")
+
+    def test_fold_shift_is_whole_tune_only(self):
+        from bells import bell_map
+        self.assertEqual(bell_map.fold_shift([77, 65]), -12)   # F5 and F4
+        self.assertEqual(bell_map.fold_shift([65, 53]), 0)     # already in range
+        self.assertIsNone(bell_map.fold_shift([77, 53]))      # F5 and F3: no one shift
+        self.assertEqual(bell_map.fold_shift([71]), 0)        # B only: nothing to fold
+
+    def test_colours_come_from_the_front_page(self):
+        from bells import bell_map
+        colours, src = bell_map.colours()
+        self.assertEqual(colours[1], "#ff2020")
+        self.assertEqual(set(colours), set(range(1, 9)))
+        self.assertIn("bell_band.js", src)
+
+    def test_sheet_folds_with_transpose_and_treble_eight(self):
+        l2c = load_ly2chime()
+        t = l2c.Tune("melody = { f''4 }\n", "t.ly")
+        body = l2c.sheet_body(t, "T", 70, "2.24.0", shift=-12)
+        self.assertIn(r'\clef "treble_8"', body)
+        self.assertIn(r"\transpose c c,", body)
+        self.assertIn("Folded -12 semitones", body)
+
+
+class BellMappingPageTests(TestCase):
+    def test_the_page_lists_the_eight_bells_and_the_tower_channels(self):
+        from datetime import datetime, timezone
+        from events.models import ChannelMap
+        ChannelMap.objects.create(src="sandswing", ch=4, bell=8,
+                                  valid_from=datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc),
+                                  note="tenor head")
+        r = self.client.get(reverse("chime_bells"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Bell mapping")
+        self.assertContains(r, "F4")
+        self.assertContains(r, "F3")
+        self.assertContains(r, "65")
+        self.assertContains(r, "53")
+        self.assertContains(r, "USB MIDI channel")
+        self.assertContains(r, "Tower channel")
+        self.assertContains(r, ">4<")
+        self.assertContains(r, "tenor head")
+        self.assertContains(r, 'class="swatch"')
+        self.assertContains(r, "#ff2020")
+
+    def test_the_menu_has_the_page_next_to_chimes(self):
+        r = self.client.get(reverse("chimes"))
+        body = r.content.decode()
+        self.assertIn('href="%s"' % reverse("chime_bells"), body)
+        self.assertLess(body.index(">Chimes</a>"), body.index(">Bell mapping</a>"))
+        r = self.client.get(reverse("chime_bells"))
+        self.assertContains(r, 'class="navbtn bells-map on"')

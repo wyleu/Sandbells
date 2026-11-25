@@ -181,7 +181,8 @@ class Command(BaseCommand):
                                   % chime_marker.MARKER_TAG)
         if tune.bell_problems:
             lines = tune.bell_problems.splitlines()
-            self.stdout.write("WARNING: %d note(s) are not on the 8 bells, e.g. %s"
+            self.stdout.write("WARNING: %d note(s) are not on the 8 bells, e.g. %s. "
+                              "Rebuild with ly2chime."
                               % (len(lines), lines[0]))
 
     def _bundle_ly(self, folder, meta):

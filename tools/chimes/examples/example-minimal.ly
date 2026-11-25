@@ -6,7 +6,9 @@
 }
 
 % The tune: one voice, english note names (bf = B flat).
-% The 8 bells: f'' e'' d'' c'' bf' a' g' f'  (bell 1 down to bell 8).
+% Written an octave above the tower range (f''..f' for F5..F4).  ly2chime
+% folds it down to F4..F3 and sets \clef "treble_8" so the heads sit on
+% the staff where F5..F4 sat on concert treble.  Sounding MIDI is 65..53.
 melody = \relative c'' {
   \key f \major
   \time 3/4

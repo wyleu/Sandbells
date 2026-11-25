@@ -297,14 +297,13 @@ MIDI_DEVICE_ID = "sandswing-pico"   # Event.device_id ('id' on the wire), as san
 MIDI_BODY_VIA = "via"           # body field naming the transport ...
 MIDI_BODY_NOTE = "note"         # ... the MIDI note number ...
 MIDI_BODY_VEL = "vel"           # ... and its velocity
-MIDI_CHANNEL = 1                # 1-based; sandswing ring.open_midi: adafruit out_channel=0
+# note -> sandswing channel (body "ch", 1-based): bells.bell_map, the one
+# table, same as sandswing ring.NOTES.  The bell number then comes from
+# ChannelMap, as for udp strokes (MAP_SRC_FALLBACK).
+from bells.bell_map import MIDI_NOTE_TO_CH, USB_MIDI_CHANNEL
+MIDI_CHANNEL = USB_MIDI_CHANNEL  # 1-based; sandswing ring.open_midi: adafruit out_channel=0
 MIDI_CHANNEL_ANY = 0            # --channel 0: accept NoteOns on any channel
 MIDI_CHANNELS = 16
-# note -> sandswing channel (body "ch", 1-based), from sandswing ring.NOTES
-# (65, 64, 62, 60, 58, 57, 55, 53) for channels 1..8: the note a channel's
-# bell (or its trigger plug, sandswing 0cfd112) plays.  The bell number then
-# comes from ChannelMap, as for udp strokes (MAP_SRC_FALLBACK).
-MIDI_NOTE_TO_CH = {65: 1, 64: 2, 62: 3, 60: 4, 58: 5, 57: 6, 55: 7, 53: 8}
 MIDI_UNMAPPED_LOG_EVERY = 100   # an unmapped note is logged the first time and every this many
 # Which ALSA card is the Pico: the first card whose /proc/asound/cards lines
 # (or its midiN files) contain one of these.  The Pico 2 W shows as
