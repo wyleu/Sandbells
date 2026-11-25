@@ -268,41 +268,76 @@ def hex_rgb_scheme(hx):
     return f'(rgb-color (/ {r} 255) (/ {g} 255) (/ {b} 255))'
 
 
-def colours_ily():
+def colour_scheme_lines():
+    """Scheme that colours a sounding pitch by its MIDI note (tower F4-F3).
+
+    Lookup is by MIDI number, not ly:make-pitch / equal?, so F4 (bell 1)
+    and F3 (bell 8) cannot collapse to one pitch class, and a stale
+    F5-F4 table cannot paint sounding F4 as bell 8.
+    """
     colours, src = load_bell_colours()
-    inv = {bell: midi for midi, bell in BELLS.items()}
     lines = []
-    for bell in range(1, 9):
-        midi = inv[bell]
-        hx = colours[bell]
+    for number, midi, name in bell_map.BELLS:
+        hx = colours[number]
         lines.append(
-            f'    (cons {ly_pitch_scheme(midi)} {hex_rgb_scheme(hx)})'
-            f' ; bell {bell} {nname(midi)} {hx}'
+            f'    (cons {midi} {hex_rgb_scheme(hx)})'
+            f' ; bell {number} {name} {hx}'
         )
     block = (
-        '% Bell colours from the Sandbells front page,\n'
-        '% changes/bells/static/js/bell_band.js  BELL_COLOURS\n'
-        f'% (this copy: {src}).\n'
-        '% Coloured by bell number (pitch and octave), so F5 and F4 differ.\n'
-        '#(define color-mapping\n'
+        '% Coloured by sounding MIDI note (not pitch class), so F4 (bell 1)\n'
+        '% and F3 (bell 8) differ.  Tower range, same as bells.bell_map.\n'
+        '#(define sandchime-color-by-midi\n'
         '   (list\n'
         + '\n'.join(lines) + '\n'
         '    ))\n'
+        '#(define (sandchime-midi-of p) (+ 60 (ly:pitch-semitones p)))\n'
         '#(define (pitch-to-color pitch)\n'
-        '   (let ((color (assoc pitch color-mapping equal?)))\n'
+        '   (let ((color (assv (sandchime-midi-of pitch) sandchime-color-by-midi)))\n'
         '     (if color (cdr color))))\n'
         '\n'
         '#(define (color-notehead grob)\n'
         '   (pitch-to-color\n'
         "    (ly:event-property (event-cause grob) 'pitch)))\n"
     )
-    return block, src
+    return block, src, colours
+
+
+def colours_ily():
+    block, src, _colours = colour_scheme_lines()
+    header = (
+        '% Bell colours from the Sandbells front page,\n'
+        '% changes/bells/static/js/bell_band.js  BELL_COLOURS\n'
+        f'% (this copy: {src}).\n'
+    )
+    return header + block, src
+
+
+def bell_colours_ily_text():
+    """Stable text of tools/chimes/bell-colours.ily (no host-specific path)."""
+    block, _src, _colours = colour_scheme_lines()
+    header = (
+        '% bell-colours.ily -- Sandbells front-page colours for the 8 bells\n'
+        '%\n'
+        '% Source: changes/bells/static/js/bell_band.js  BELL_COLOURS\n'
+        '% (the front page, blank.html, loads that file).\n'
+        '% Colour by sounding MIDI note, so F4 (bell 1) and F3 (bell 8)\n'
+        '% are different.  Do not edit the numbers by hand; copy them from\n'
+        '% that file, or regenerate with colours_ily / bell_colours_ily_text.\n'
+        '%\n'
+        '% In a tune, replace the old note-name x11-color block with:\n'
+        '%   \\include "bell-colours.ily"\n'
+        "% chime-build puts this folder on LilyPond's include path.  For Frescobaldi,\n"
+        '% copy this file next to the tune (or add tools/chimes to the include path).\n'
+        '\n'
+    )
+    return header + block
 
 
 
 # House page (Chirpy-chirpy-cheep-cheep.ly), shared with ly2chime: staff
-# size 48 on A4 landscape, tagline "Sandbells"; one_page adds page-count = 1
-# and turns off ragged bottoms so a longer tune stays on one page at size 48.
+# size 48 on A4 landscape, tagline "Sandbells"; one_page keeps the tune
+# on one page, packed at the top (ragged bottoms, no stretch between
+# systems, so two systems are not spread down an otherwise short page).
 HOUSE_STAFF_SIZE = 48
 HOUSE_PAPER_SIZE = "a4landscape"
 HOUSE_TAGLINE = "Sandbells"
@@ -313,8 +348,9 @@ def house_paper(one_page=True):
     paper = f'  #(set-paper-size "{HOUSE_PAPER_SIZE}")\n'
     if one_page:
         paper += ('  page-count = 1\n'
-                  '  ragged-bottom = ##f\n'
-                  '  ragged-last-bottom = ##f\n')
+                  '  ragged-bottom = ##t\n'
+                  '  ragged-last-bottom = ##t\n'
+                  '  system-system-spacing.stretchability = #0\n')
     return paper
 
 
@@ -366,8 +402,8 @@ def write_ly(path, title, notes, tempo, bpb, shift=0, note='', fill=False, ends=
     #   #(set-global-staff-size 48)
     #   \paper { #(set-paper-size "a4landscape") }
     #   no empty subtitle, bell numbers not \tiny, empty \layout.
-    # one_page adds page-count = 1 and turns off ragged bottoms so a
-    # longer tune (Little Donkey, 14 bars) stays on one page at size 48.
+    # one_page adds page-count = 1 and packs systems at the top (ragged
+    # bottoms) so a short one-page tune is not stretched down the sheet.
     paper = house_paper(one_page)
     txt = f'''\\version "2.24.1"
 \\language "english"

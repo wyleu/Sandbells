@@ -145,11 +145,52 @@ class Ly2chimeReadingTests(unittest.TestCase):
         body = self.l2c.sheet_body(t, "T", 70, "2.24.0")
         for want in ('\\include "bell-colours.ily"', "#(set-global-staff-size 48)",
                      '#(set-paper-size "a4landscape")', "page-count = 1",
-                     "ragged-last-bottom = ##f", '\\lyricsto "bells" { \\bellNumbers \\bellTune }',
+                     "ragged-last-bottom = ##t", "ragged-bottom = ##t",
+                     '\\lyricsto "bells" { \\bellNumbers \\bellTune }',
                      "\\tempo 4=70", "\\override NoteHead.color = #color-notehead",
                      '\\clef "treble_8"'):
             self.assertIn(want, body)
         self.assertNotIn(r"\transpose", body)   # f' is already F4, no fold
+
+
+
+class BellColoursIlyTests(TestCase):
+    """The committed ily must colour sounding F4 as bell 1, not bell 8.
+
+    The old F5-F4 pitch table, after \\transpose c c,, painted only the
+    top-line F (sounding F4, bell 1) and used bell 8's dark red; every
+    other head stayed black.
+    """
+
+    def test_ily_uses_tower_midi_not_the_old_f5_pitch_map(self):
+        ily = (TOOLS / "bell-colours.ily").read_text()
+        self.assertIn("bell 1 F4 #ff2020", ily)
+        self.assertIn("bell 8 F3 #8b0000", ily)
+        self.assertNotIn("bell 1 F5", ily)
+        self.assertNotIn("bell 8 F4", ily)
+        # MIDI lookup: 65 is F4 / bell 1 red, 53 is F3 / bell 8 dark red.
+        self.assertRegex(
+            ily,
+            r"\(cons 65 \(rgb-color \(/ 255 255\) \(/ 32 255\) \(/ 32 255\)\)\)"
+            r" ; bell 1 F4 #ff2020",
+        )
+        self.assertRegex(
+            ily,
+            r"\(cons 53 \(rgb-color \(/ 139 255\) \(/ 0 255\) \(/ 0 255\)\)\)"
+            r" ; bell 8 F3 #8b0000",
+        )
+        self.assertIn("sandchime-color-by-midi", ily)
+        self.assertIn("assv (sandchime-midi-of pitch)", ily)
+        # The old map looked up ly:make-pitch with equal?; that is the bug.
+        self.assertNotIn("ly:make-pitch", ily)
+        self.assertNotIn("color-mapping", ily)
+
+    def test_committed_ily_matches_the_generator(self):
+        zss = load_ly2chime().zss2ly
+        self.assertEqual(
+            (TOOLS / "bell-colours.ily").read_text(),
+            zss.bell_colours_ily_text(),
+        )
 
 
 TEMPO_MUSIC = ('\\version "2.24.0"\n\\language "english"\n'
