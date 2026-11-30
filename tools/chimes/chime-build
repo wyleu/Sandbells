@@ -71,11 +71,13 @@ import chime_marker                              # noqa: E402
 import chime_midi                                # noqa: E402
 import chime_notemap                             # noqa: E402
 import chime_styles                              # noqa: E402
+import chime_ringing                             # noqa: E402
 
 NOTEMAP_ILY = HERE / "chime-notemap.ily"
 STYLE_ILY = HERE / "chime-sheet-style.ily"
+RINGING_ILY = HERE / "chime-ringing-notemap.ily"
 BUNDLE_FORMAT = "sandbells-chime-bundle"
-BUNDLE_VERSION = chime_styles.BUNDLE_VERSION_STYLES
+BUNDLE_VERSION = chime_styles.BUNDLE_VERSION_RINGING
 BUNDLE_SUFFIX = ".chime.zip"
 PAGE_HEIGHT_PX = 1080                            # bells/chimes.py PAGE_HEIGHT_PX
 PAGE_FILE_TEMPLATE = "page-{number:03d}.png"     # bells/chimes.py PAGE_FILE_TEMPLATE
@@ -194,6 +196,30 @@ def run_lilypond(lilypond, ly, work, style=chime_styles.SHEET_STYLE_COLOURED):
     return pdfs[0], tsv, (midis[0] if midis else None), done.stderr
 
 
+def run_ringing_lilypond(lilypond, ly, work):
+    """Engrave the generated ringing-sheet .ly (it already includes the hook)."""
+    work.mkdir(parents=True, exist_ok=True)
+    out = work / ly.stem
+    env = dict(os.environ, CHIME_NOTEMAP_OUT=str(work / "notemap.tsv"))
+    cmd = [lilypond, "-I", str(HERE), "-o", str(out), str(ly)]
+    print("running: %s (ringing)" % " ".join(cmd))
+    try:
+        done = subprocess.run(cmd, cwd=ly.parent, env=env, capture_output=True,
+                              text=True, timeout=LILYPOND_TIMEOUT_S)
+    except FileNotFoundError:
+        fail("lilypond not found (%s)" % lilypond)
+    except subprocess.TimeoutExpired:
+        fail("lilypond took longer than %d s" % LILYPOND_TIMEOUT_S)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr[-4000:])
+        fail("lilypond failed on the ringing sheet")
+    pdfs = sorted(work.glob("*.pdf"))
+    if not pdfs:
+        fail("lilypond made no PDF for the ringing sheet")
+    tsv = work / "notemap.tsv"
+    return pdfs[0], tsv, done.stderr
+
+
 def render_pages(pdf, pages_dir):
     pages_dir.mkdir(parents=True, exist_ok=True)
     prefix = pages_dir / "raw"
@@ -294,7 +320,7 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="chime-build-") as tmp:
         work = Path(tmp)
         engraved = {}
-        for style in chime_styles.SHEET_STYLES:
+        for style in chime_styles.STAFF_STYLES:
             engraved[style] = run_lilypond(args.lilypond, ly, work / style, style)
         pdf, tsv, midi_path, log = engraved[chime_styles.SHEET_STYLE_COLOURED]
         if not tsv.is_file():
@@ -339,6 +365,48 @@ def main(argv=None):
         notemap = chime_notemap.build(heads, mf, title=title, page_sizes=page_sizes,
                                   repeats=repeats)
 
+        ringing_pdf = None
+        ringing_pages = []
+        ringing_dot = False
+        try:
+            bars = chime_ringing.bars_from_chords(chime_notemap.printed_chords(heads))
+            ring_dir = work / chime_styles.SHEET_STYLE_RINGING
+            ring_ly = ring_dir / "ringing.ly"
+            chime_ringing.write_lilypond(title, bars, RINGING_ILY, ring_ly)
+            ringing_pdf, ring_tsv, _ring_log = run_ringing_lilypond(
+                args.lilypond, ring_ly, ring_dir)
+            ringing_pages = render_pages(ringing_pdf, work / "pages" /
+                                         chime_styles.SHEET_STYLE_RINGING)
+            if not ring_tsv.is_file():
+                raise chime_ringing.RingingError(
+                    "the ringing sheet wrote no number positions")
+            units = chime_ringing.units_for_lines(bars)
+            rows = chime_ringing.parse_ringing_tsv(ring_tsv.read_text())
+            positions = chime_ringing.positions_from_sheet(rows, units)
+            ring_heads = chime_ringing.apply_positions(heads, positions)
+            ring_sizes = {str(n): list(png_size(pg))
+                          for n, pg in enumerate(ringing_pages, start=1)}
+            ring_map = chime_notemap.build(ring_heads, mf, title=title,
+                                           page_sizes=ring_sizes, repeats=repeats)
+            if not chime_ringing.events_match(notemap["events"], ring_map["events"]):
+                raise chime_ringing.RingingError(
+                    "the ringing sheet's note count does not match the coloured "
+                    "sheet (%d vs %d played chords); the dot would land wrongly"
+                    % (len(ring_map["events"]), len(notemap["events"])))
+            notemap[chime_ringing.STYLE_MAPS_KEY] = {
+                chime_styles.SHEET_STYLE_RINGING: ring_map,
+            }
+            ringing_dot = True
+            print("ringing sheet: %d page(s), %d numbered marks, dancing dot matches"
+                  % (len(ringing_pages), len(positions)))
+        except chime_ringing.RingingError as e:
+            print("ringing sheet: the dancing dot will be hidden (%s)" % e)
+            if ringing_pdf is None:
+                fail("the ringing sheet could not be engraved: %s" % e)
+        if ringing_pdf is not None and ringing_pages:
+            engraved[chime_styles.SHEET_STYLE_RINGING] = (ringing_pdf, None, None, "")
+            style_pages[chime_styles.SHEET_STYLE_RINGING] = ringing_pages
+
         print("%s: %d page(s), %d note heads, %d played chords (%d not found on the sheet), "
               "%.1f s at %g bpm; MIDI %s"
               % (title, len(pages), len(heads), len(notemap["events"]), notemap["unplaced"],
@@ -363,6 +431,16 @@ def main(argv=None):
             print("all notes are on the 8 bells")
 
         n_pages = len(pages)
+        n_ring = len(ringing_pages) if ringing_pages else 0
+        if n_ring > PAGE_LIMIT:
+            print("the ringing sheet is %d pages.  Each tune should fit on one page, "
+                  "so it can be read on the stand." % n_ring, file=sys.stderr)
+            if not args.pages_ok:
+                fail("the ringing sheet is %d pages; the limit is %d.  "
+                     "Rearrange the layout, or use --pages-ok if this tune "
+                     "genuinely needs more than one page."
+                     % (n_ring, PAGE_LIMIT), EXIT_TOO_MANY_PAGES)
+            print("building anyway (--pages-ok)")
         if n_pages > PAGE_LIMIT:
             print("%s is %d pages.  Each tune should fit on one page, "
                   "so it can be read on the stand." % (title, n_pages),
@@ -380,6 +458,8 @@ def main(argv=None):
         (bundle / "pages").mkdir(parents=True)
         style_meta = {}
         for style in chime_styles.SHEET_STYLES:
+            if style not in engraved:
+                continue
             style_pdf, _, _, _ = engraved[style]
             pdf_name = chime_styles.STYLE_PDF_NAME[style]
             shutil.copy2(style_pdf, bundle / pdf_name)
@@ -391,6 +471,11 @@ def main(argv=None):
                 shutil.copy2(pg, dest)
                 rels.append("pages/" + rel)
             style_meta[style] = {"pdf": pdf_name, "pages": rels}
+        for style in style_meta:
+            src = bundle / chime_styles.STYLE_PDF_NAME[style]
+            dest = bundle / chime_styles.print_pdf_name(slug, style)
+            if src.is_file():
+                shutil.copy2(src, dest)
         (bundle / "tune.midi").write_bytes(midi_bytes)
         (bundle / "notemap.json").write_text(json.dumps(notemap, indent=1))
         shutil.copyfile(ly, bundle / BUNDLE_LY)

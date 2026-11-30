@@ -242,6 +242,13 @@ class ChimeTune(models.Model):
         help_text="Optional: the numbers-only score from chime-build, so the sheet can be re-made")
     source_black_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
     source_numbers_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
+    source_ringing = models.FileField(
+        "ringing-sheet PDF", upload_to=chime_files.SOURCES_DIR, storage=chime_files.chime_storage,
+        blank=True, max_length=CHIME_FILE_NAME_MAX,
+        validators=[FileExtensionValidator(
+            [ext.lstrip(".") for ext in chime_files.PDF_EXTENSIONS])],
+        help_text="Optional: the ringing-sheet score from chime-build, so the sheet can be re-made")
+    source_ringing_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
     page_count = models.SmallIntegerField(default=0, editable=False)
     rendered = models.DateTimeField(null=True, blank=True, editable=False)
     render_error = models.TextField(blank=True, editable=False)
@@ -276,7 +283,7 @@ class ChimeTune(models.Model):
     class Meta:
         ordering = ["order", "title"]
 
-    FILE_FIELDS = ("source", "source_black", "source_numbers", "midi", "notemap", "ly")
+    FILE_FIELDS = ("source", "source_black", "source_numbers", "source_ringing", "midi", "notemap", "ly")
 
     def __str__(self):
         return self.title
@@ -449,11 +456,8 @@ class ChimeTune(models.Model):
             return False
         styles = [s for s in chime_styles.SHEET_STYLES if self.style_source(s)]
         shas = {}
-        stored = {
-            chime_styles.SHEET_STYLE_COLOURED: self.source_sha256,
-            chime_styles.SHEET_STYLE_BLACK: self.source_black_sha256,
-            chime_styles.SHEET_STYLE_NUMBERS: self.source_numbers_sha256,
-        }
+        stored = {style: getattr(self, chime_styles.STYLE_SOURCE_SHA_FIELD[style], "")
+                  for style in styles}
         for style in styles:
             field = self.style_source(style)
             shas[style] = chime_files.file_sha256(Path(field.path))
@@ -485,18 +489,16 @@ class ChimeTune(models.Model):
                 ChimePage.objects.create(tune=self, number=number, style=style,
                                          image=f.relative_to(root).as_posix(),
                                          width=width, height=height)
-        self.source_sha256 = shas.get(chime_styles.SHEET_STYLE_COLOURED, "")
-        self.source_black_sha256 = shas.get(chime_styles.SHEET_STYLE_BLACK, "")
-        self.source_numbers_sha256 = shas.get(chime_styles.SHEET_STYLE_NUMBERS, "")
+        for style, field in chime_styles.STYLE_SOURCE_SHA_FIELD.items():
+            setattr(self, field, shas.get(style, ""))
         self.page_count = len(coloured_files)
         self.rendered = timezone.now()
         self.render_error = ""
-        ChimeTune.objects.filter(pk=self.pk).update(
-            source_sha256=self.source_sha256,
-            source_black_sha256=self.source_black_sha256,
-            source_numbers_sha256=self.source_numbers_sha256,
-            page_count=self.page_count,
-            rendered=self.rendered, render_error=self.render_error)
+        updates = {field: getattr(self, field)
+                   for field in chime_styles.STYLE_SOURCE_SHA_FIELD.values()}
+        updates.update(page_count=self.page_count, rendered=self.rendered,
+                       render_error=self.render_error)
+        ChimeTune.objects.filter(pk=self.pk).update(**updates)
         return True
 
 
@@ -597,7 +599,7 @@ class ChimeOutputs(models.Model):
         choices=[(s, chime_styles.SHEET_STYLE_LABELS[s])
                  for s in chime_styles.SHEET_STYLES],
         default=chime_styles.SHEET_STYLE_DEFAULT,
-        help_text="How the tune sheet is shown: coloured notes, black notes, or numbers only")
+        help_text="How the tune sheet is shown: coloured notes, black notes, numbers only, or the ringing sheet")
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:

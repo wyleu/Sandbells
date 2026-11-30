@@ -65,8 +65,26 @@ var ChimePlayerHelpers = (function () {
     return available.length ? available[0] : fallback;
   }
 
+  function printUrl(template, style) {
+    return String(template || "").split("__STYLE__").join(style);
+  }
+
+  // Staff styles share events; ringing uses styleEvents.ringing when the
+  // counts match, otherwise null (hide the dot rather than put it wrong).
+  function eventsForStyle(style, staffEvents, styleEvents) {
+    var extra;
+    if (!staffEvents) { return null; }
+    extra = styleEvents && styleEvents[style];
+    if (extra) {
+      return extra.length === staffEvents.length ? extra : null;
+    }
+    if (style === "ringing") { return null; }
+    return staffEvents;
+  }
+
   return { PORT_AUTO: PORT_AUTO, playingTo: playingTo, portChoices: portChoices,
-           eventAt: eventAt, imageUrl: imageUrl, pickedStyle: pickedStyle };
+           eventAt: eventAt, imageUrl: imageUrl, pickedStyle: pickedStyle,
+           printUrl: printUrl, eventsForStyle: eventsForStyle };
 })();
 if (typeof module !== "undefined" && module.exports) { module.exports = ChimePlayerHelpers; }
 
@@ -100,12 +118,16 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
   var styleBtns = box.querySelectorAll(".chime-style");
   var styleNote = document.getElementById("chime-style-note") || box.querySelector(".chime-style-note");
   var imageTemplate = box.getAttribute("data-image-url-template") || "";
+  var printTemplate = box.getAttribute("data-print-url-template") || "";
+  var printLink = document.getElementById("chime-print");
   var styleFallback = "coloured";
   var pollMs = parseInt(box.getAttribute("data-state-poll-ms"), 10);
   var tickMs = parseInt(box.getAttribute("data-dot-tick-ms"), 10);
   var tempoKey = "chimeTempo:" + slug;
 
-  var events = null;      // [[sec, page, fx, fy], ...] in playing order
+  var events = null;      // [[sec, page, fx, fy], ...] in playing order (shown style)
+  var staffEvents = null;
+  var styleEvents = {};
   var bpm = null;
   var state = null;
   var clockOffset = 0;    // server clock minus this clock, seconds
@@ -157,8 +179,17 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
 
   var shownStyle = null;   // last style put on the <img>; compared, not the src string
 
+  function shownEvents() {
+    var style = H.pickedStyle(outputs.sheet_style, availableStyles(), styleFallback);
+    return H.eventsForStyle(style, staffEvents, styleEvents);
+  }
+
   function swapImage() {
     var style = H.pickedStyle(outputs.sheet_style, availableStyles(), styleFallback);
+    events = shownEvents();
+    if (printLink && printTemplate) {
+      printLink.setAttribute("href", H.printUrl(printTemplate, style));
+    }
     if (!img || !imageTemplate) { return; }
     if (style === shownStyle) { return; }
     shownStyle = style;
@@ -337,8 +368,14 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
   if (notemapUrl) {
     fetch(notemapUrl, { credentials: "same-origin" })
       .then(function (r) { return r.json(); })
-      .then(function (j) { events = j.events; bpm = j.bpm; showTempo(); })
-      .catch(function () { events = null; });
+      .then(function (j) {
+        staffEvents = j.events;
+        styleEvents = j.style_events || {};
+        events = shownEvents();
+        bpm = j.bpm;
+        showTempo();
+      })
+      .catch(function () { staffEvents = null; styleEvents = {}; events = null; });
   }
   poll();
   setInterval(poll, pollMs);

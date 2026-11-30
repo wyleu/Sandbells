@@ -53,6 +53,7 @@ urlpatterns = [
     path("chimes/<slug:slug>/<int:page>/", chimes_views.chime_page, name="chime_page"),
     path("chimes/<slug:slug>/<int:page>/full/", chimes_views.chime_full, name="chime_full"),
     path("chimes/<slug:slug>/notemap.json", chimes_views.chime_notemap_json, name="chime_notemap"),
+    path("chimes/<slug:slug>/sheet.pdf", chimes_views.chime_pdf, name="chime_pdf"),
     path("chimes/<slug:slug>/ly/<str:name>", chimes_views.chime_ly_file, name="chime_ly_file"),
     path("chimes/<slug:slug>/ly-history/<int:pk>/", chimes_views.chime_ly_version,
          name="chime_ly_version"),

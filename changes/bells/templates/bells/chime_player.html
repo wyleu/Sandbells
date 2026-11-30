@@ -15,6 +15,7 @@ image_id (the sheet's <img>) and full ("1" in the full-screen view).
      data-tempo-default="{{ player.tempo_default }}"
      data-state-poll-ms="{{ player.state_poll_ms }}" data-dot-tick-ms="{{ player.dot_tick_ms }}"
      data-image-url-template="{{ player.image_url_template }}"
+     data-print-url-template="{{ player.print_url_template }}"
      data-sheet-style="{{ player.outputs.sheet_style }}"
      data-style-note="{{ player.style_note }}">
   {% csrf_token %}
@@ -44,6 +45,10 @@ image_id (the sheet's <img>) and full ("1" in the full-screen view).
   {% if player.style_note %}
   <span class="chime-style-note">{{ player.style_note }}</span>
   {% endif %}
+  <div class="chime-row">
+    <a class="pagebtn chime-print" id="chime-print" href="{{ player.print_url }}"
+       target="_blank" rel="noopener">Print sheet</a>
+  </div>
   <div class="chime-row">
     <select id="chime-port" title="MIDI out port (aplaymidi -l, the Pico left out)">
       <option value="{{ player.outputs.midi_port }}" selected>{% if player.outputs.midi_port %}{{ player.outputs.midi_port }}{% else %}port: automatic{% endif %}</option>

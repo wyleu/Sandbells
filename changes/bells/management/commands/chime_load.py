@@ -175,8 +175,9 @@ class Command(BaseCommand):
                           % ("added" if created else "updated", tune.title,
                              tune.page_count,
                              ", LilyPond source" if ly_path else "", style_note, tune.slug))
-        if not extras:
-            self.stdout.write("  NOTE: %s" % chime_styles.V1_MISSING_STYLES_NOTE)
+        missing = chime_styles.missing_styles_note(tune.available_styles())
+        if missing:
+            self.stdout.write("  NOTE: %s" % missing)
         if ly_path:
             found = chime_marker.read_marker(ly_path.read_text(errors="replace"))
             if found["ours"]:
@@ -193,10 +194,11 @@ class Command(BaseCommand):
 
 
     def _store_style_pdfs(self, tune, folder, meta, slug, coloured_pdf):
-        """Keep the black and numbers-only PDFs (bundle v2) so the sheet can
-        be re-made on this Pi.  A v1 bundle has neither; those fields are cleared."""
+        """Keep the extra style PDFs (bundle v2/v3) so the sheet can
+        be re-made on this Pi.  A v1 bundle has none; those fields are cleared."""
         styles = meta.get(chime_styles.BUNDLE_STYLES_KEY) or {}
-        for style in (chime_styles.SHEET_STYLE_BLACK, chime_styles.SHEET_STYLE_NUMBERS):
+        extra = [s for s in chime_styles.SHEET_STYLES if s != chime_styles.SHEET_STYLE_COLOURED]
+        for style in extra:
             field_name = chime_styles.STYLE_SOURCE_FIELD[style]
             field = getattr(tune, field_name)
             info = styles.get(style) if isinstance(styles, dict) else None

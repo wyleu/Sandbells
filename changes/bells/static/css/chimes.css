@@ -97,7 +97,7 @@ body.chime-full { background: #000; overflow: hidden; font-family: system-ui, sa
              box-shadow: 0 0 0 var(--chime-dot-edge) #000, 0 0 1vh rgba(0, 0, 0, 0.6);
              pointer-events: none; z-index: 3; }
 
-/* Sheet style: three large exclusive buttons, same family as the MIDI/HDMI toggles. */
+/* Sheet style: large exclusive buttons, same family as the MIDI/HDMI toggles. */
 .chime-styles { gap: 0.35rem; }
 .chime-style { flex: 1 1 0; border: 1px solid #6b5a35; border-radius: 0.4rem;
                padding: 0.45rem 0.4rem; background: #444; color: #ddd;
@@ -105,3 +105,8 @@ body.chime-full { background: #000; overflow: hidden; font-family: system-ui, sa
 .chime-style[aria-pressed="true"] { background: var(--chime-on); color: #fff; border-color: #9c9; }
 .chime-style:disabled { opacity: 0.4; cursor: not-allowed; }
 .chime-style-note { color: #ffcf4a; font-size: 1.8vh; }
+
+.chime-print { display: block; flex: 1 1 auto; text-align: center; text-decoration: none;
+               color: inherit; font-size: inherit; line-height: 1.2;
+               padding: 0.5rem 1rem; }
+.chime-print:focus { outline: 2px solid #ffcf4a; }

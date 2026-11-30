@@ -224,7 +224,7 @@ def set_outputs(midi_out=None, hdmi_audio=None, midi_port=None, sheet_style=None
     if sheet_style is not None:
         wanted = chime_styles.normalise_style(sheet_style, default="")
         if not wanted:
-            raise PlayerError("sheet style must be coloured, black or numbers")
+            raise PlayerError("sheet style must be coloured, black, numbers or ringing")
         row.sheet_style = wanted
     row.save()
     return row.as_dict()

@@ -25,7 +25,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from bells import chime_driver, chime_midi, chime_notemap, chime_player
-from bells import chime_styles
+from bells import chime_ringing, chime_styles
 from bells import chimes as chime_files
 from bells.admin import ChimeTuneForm
 from bells.management.commands.chime_load import SAMPLE_FILE
@@ -1228,8 +1228,20 @@ class ChimeStyleHelperTests(unittest.TestCase):
                          "page-001.png")
         self.assertEqual(chime_styles.pages_relpath("black", "page-001.png"),
                          "black/page-001.png")
+        self.assertEqual(chime_styles.pages_relpath("ringing", "page-001.png"),
+                         "ringing/page-001.png")
+        self.assertEqual(chime_styles.print_pdf_name("god-rest", "ringing"),
+                         "god-rest-ringing.pdf")
         self.assertTrue(chime_styles.tsvs_identical("a\r\nb\n", "a\nb\n"))
         self.assertFalse(chime_styles.tsvs_identical("a\n", "b\n"))
+        self.assertEqual(chime_styles.normalise_style("ringing"), "ringing")
+        self.assertEqual(chime_styles.missing_styles_note(["coloured"]),
+                         chime_styles.V1_MISSING_STYLES_NOTE)
+        self.assertEqual(
+            chime_styles.missing_styles_note(["coloured", "black", "numbers"]),
+            chime_styles.MISSING_RINGING_NOTE)
+        self.assertEqual(
+            chime_styles.missing_styles_note(list(chime_styles.SHEET_STYLES)), "")
 
 
 @needs_poppler
@@ -1265,6 +1277,8 @@ class ChimeSheetStyleTests(ChimesRootMixin, TestCase):
         self.assertContains(r, "Coloured notes")
         self.assertContains(r, "Black notes")
         self.assertContains(r, "Numbers only")
+        self.assertContains(r, "Ringing sheet")
+        self.assertContains(r, "Print sheet")
         self.assertContains(r, chime_styles.V1_MISSING_STYLES_NOTE)
         self.assertContains(r, "disabled")
         self.assertContains(r, "style=coloured")
@@ -1281,21 +1295,26 @@ class ChimeSheetStyleTests(ChimesRootMixin, TestCase):
         self.assertEqual(t.available_styles(), ["coloured", "black", "numbers"])
         self.assertTrue(t.source_black)
         self.assertTrue(t.source_numbers)
+        self.assertFalse(t.source_ringing)
         self.assertEqual(t.pages.count(), 3)
         self.assertEqual(t.page_count, 1)
         self.assertIn("styles: coloured, black, numbers", out.getvalue())
         self.assertNotIn(chime_styles.V1_MISSING_STYLES_NOTE, out.getvalue())
-        # re-render from the stored PDFs still has all three
+        self.assertIn(chime_styles.MISSING_RINGING_NOTE, out.getvalue())
+        # re-render from the stored PDFs still has the three staff styles
         t.render_pages(force=True)
         t.refresh_from_db()
         self.assertEqual(t.available_styles(), ["coloured", "black", "numbers"])
         self.assertEqual(t.pages.count(), 3)
-        for style in chime_styles.SHEET_STYLES:
+        for style in chime_styles.STAFF_STYLES:
             page = t.page_for(1, style)
             self.assertEqual(page.style, style)
             r = self.client.get(reverse("chime_image", args=[t.slug, 1]), {"style": style})
             self.assertEqual(r.status_code, 200, style)
             self.assertEqual(b"".join(r.streaming_content)[:4], b"\x89PNG")
+        page = self.client.get(reverse("chime_tune", args=[t.slug]))
+        self.assertContains(page, "Ringing sheet")
+        self.assertContains(page, chime_styles.MISSING_RINGING_NOTE)
 
     def test_the_screen_switches_style_without_a_new_page(self):
         call_command("chime_load",
@@ -1313,3 +1332,140 @@ class ChimeSheetStyleTests(ChimesRootMixin, TestCase):
         bad = self.post_outputs({"sheet_style": "rainbow"})
         self.assertEqual(bad.status_code, 400)
         self.assertEqual(chime_player.outputs().sheet_style, "black")
+
+
+
+def add_ringing_pdf(folder: Path):
+    """Turn a v2 make_bundle folder into a v3 bundle with a ringing sheet."""
+    import shutil
+    folder = add_style_pdfs(folder)
+    shutil.copy(folder / "score.pdf", folder / "score-ringing.pdf")
+    meta = json.loads((folder / "tune.json").read_text())
+    meta["version"] = 3
+    styles = meta["styles"]
+    styles["ringing"] = {"pdf": "score-ringing.pdf",
+                         "pages": ["pages/ringing/page-001.png"]}
+    data = json.loads((folder / "notemap.json").read_text())
+    # A matching ringing map (same events, shifted a little) so the dot can run.
+    ring = json.loads(json.dumps(data))
+    for ev in ring.get("events") or []:
+        if ev.get("fx") is not None:
+            ev["fx"] = min(0.9, ev["fx"] + 0.05)
+    data[chime_ringing.STYLE_MAPS_KEY] = {"ringing": ring}
+    (folder / "notemap.json").write_text(json.dumps(data))
+    (folder / "tune.json").write_text(json.dumps(meta))
+    return folder
+
+
+class ChimeRingingLayoutTests(unittest.TestCase):
+    """The ringing sheet's numbers, rests, quaver arcs and chord labels."""
+
+    def test_a_chord_uses_the_plain_staff_label(self):
+        # C4, A3, F3 = bells 4, 6, 8 (highest pitch first)
+        self.assertEqual(chime_ringing.bell_label((60, 57, 53)), "4/6/8")
+        self.assertEqual(chime_ringing.bell_label((55,)), "7")
+        self.assertEqual(chime_ringing.bell_label((63,)), "?")
+
+    def test_a_rest_is_a_short_dash_and_quavers_are_paired(self):
+        from fractions import Fraction
+        from bells.chime_notemap import Head, printed_chords
+
+        def head(moment, bar, pos, midi, length, tied=False):
+            return Head(page=1, fx=0.1, fy=0.1, fw=0.01, fh=0.01,
+                        moment=Fraction(moment), bar=bar,
+                        bar_pos=Fraction(pos), midi=midi, name="x",
+                        staff="bells", length=Fraction(length), tied=tied)
+
+        # One 4/4 bar: crotchet, two quavers, crotchet rest, crotchet
+        heads = [
+            head("0", 1, "0", 55, "1/4"),
+            head("1/4", 1, "1/4", 60, "1/8"),
+            head("3/8", 1, "3/8", 58, "1/8"),
+            head("3/4", 1, "3/4", 53, "1/4"),
+            head("1", 2, "0", 55, "1"),  # next bar, so bar 1 can be measured
+        ]
+        bars = chime_ringing.bars_from_chords(printed_chords(heads))
+        self.assertEqual(len(bars), 2)
+        texts = [(s.text, s.is_rest, s.slur_start, s.slur_end) for s in bars[0].syllables]
+        self.assertEqual(texts[0][0], "7")
+        self.assertFalse(texts[0][1])
+        self.assertEqual(texts[1][0], "4")
+        self.assertTrue(texts[1][2] and not texts[1][3])
+        self.assertEqual(texts[2][0], "5")
+        self.assertTrue(texts[2][3] and not texts[2][2])
+        self.assertEqual(texts[3][0], chime_ringing.REST_MARK)
+        self.assertTrue(texts[3][1])
+        self.assertEqual(texts[4][0], "8")
+
+    def test_busy_bars_do_not_cram_eight_quavers_onto_a_four_bar_line(self):
+        from fractions import Fraction
+        Bar = chime_ringing.Bar
+        Syllable = chime_ringing.Syllable
+        busy = Bar(1, [Syllable("7", Fraction(1, 8), False) for _ in range(8)])
+        short = Bar(2, [Syllable("8", Fraction(1, 4), False) for _ in range(3)])
+        lines = chime_ringing.pack_lines([busy, short, short, short, short])
+        self.assertLessEqual(max(len(line) for line in lines), chime_ringing.BARS_PER_LINE)
+        for line in lines:
+            if len(line) > 1:
+                self.assertLessEqual(sum(b.width for b in line),
+                                     chime_ringing.LINE_SYLLABLE_BUDGET)
+        five_short = chime_ringing.pack_lines([short] * 5)
+        self.assertEqual(len(five_short[0]), chime_ringing.BARS_PER_LINE)
+
+
+@needs_poppler
+class ChimeRingingSheetTests(ChimesRootMixin, TestCase):
+    """A v3 bundle loads the ringing sheet, Print sheet, and the ringing note map."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="chime-ringing-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.csrf_client = Client(enforce_csrf_checks=True, REMOTE_ADDR=LOCAL)
+
+    def token(self):
+        r = self.csrf_client.get(reverse("chimes"))
+        return r.cookies["csrftoken"].value
+
+    def post_outputs(self, body):
+        return self.csrf_client.post(
+            reverse("chime_player_outputs"), json.dumps(body),
+            content_type="application/json", REMOTE_ADDR=LOCAL,
+            HTTP_X_CSRFTOKEN=self.token())
+
+    def test_v3_bundle_loads_the_ringing_sheet_and_print_link(self):
+        folder = add_ringing_pdf(make_bundle(self.tmp / "v3", title="Carol", slug="carol"))
+        out = io.StringIO()
+        call_command("chime_load", str(folder), stdout=out)
+        t = ChimeTune.objects.get()
+        self.assertEqual(t.available_styles(),
+                         ["coloured", "black", "numbers", "ringing"])
+        self.assertTrue(t.source_ringing)
+        self.assertEqual(t.pages.count(), 4)
+        self.assertIn("styles: coloured, black, numbers, ringing", out.getvalue())
+        self.assertNotIn(chime_styles.MISSING_RINGING_NOTE, out.getvalue())
+        t.render_pages(force=True)
+        t.refresh_from_db()
+        self.assertEqual(t.available_styles(),
+                         ["coloured", "black", "numbers", "ringing"])
+        page = self.client.get(reverse("chime_tune", args=[t.slug]))
+        self.assertContains(page, "Ringing sheet")
+        self.assertContains(page, "Print sheet")
+        self.assertContains(page, "sheet.pdf")
+        self.assertNotContains(page, chime_styles.MISSING_RINGING_NOTE)
+        img = self.client.get(reverse("chime_image", args=[t.slug, 1]),
+                              {"style": "ringing"})
+        self.assertEqual(img.status_code, 200)
+        self.assertEqual(b"".join(img.streaming_content)[:4], b"\x89PNG")
+        pdf = self.client.get(reverse("chime_pdf", args=[t.slug]),
+                              {"style": "ringing"})
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        nm = self.client.get(reverse("chime_notemap", args=[t.slug]))
+        self.assertEqual(nm.status_code, 200)
+        body = nm.json()
+        self.assertIn("style_events", body)
+        self.assertEqual(len(body["style_events"]["ringing"]), len(body["events"]))
+        r = self.post_outputs({"sheet_style": "ringing"})
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(r.json()["outputs"]["sheet_style"], "ringing")

@@ -40,3 +40,19 @@ test("the shown style is the one the tune has, else coloured", () => {
   assert.equal(cp.pickedStyle("black", [], "coloured"), "coloured");
   assert.equal(cp.pickedStyle("", ["black"], "coloured"), "black");
 });
+
+test("Print sheet uses the current style", () => {
+  const tmpl = "/chimes/carol/sheet.pdf?style=__STYLE__&v=abc-__STYLE__";
+  assert.equal(cp.printUrl(tmpl, "ringing"), "/chimes/carol/sheet.pdf?style=ringing&v=abc-ringing");
+});
+
+test("the ringing dot uses its own map when the counts match, else it is hidden", () => {
+  const staff = [[0, 1, 0.1, 0.1], [1, 1, 0.2, 0.2]];
+  const ringing = [[0, 1, 0.3, 0.1], [1, 1, 0.6, 0.2]];
+  const short = [[0, 1, 0.3, 0.1]];
+  assert.deepEqual(cp.eventsForStyle("black", staff, {}), staff);
+  assert.deepEqual(cp.eventsForStyle("ringing", staff, { ringing: ringing }), ringing);
+  assert.equal(cp.eventsForStyle("ringing", staff, { ringing: short }), null);
+  assert.equal(cp.eventsForStyle("ringing", staff, {}), null);
+  assert.equal(cp.eventsForStyle("coloured", null, {}), null);
+});
