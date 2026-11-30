@@ -107,7 +107,8 @@ class ChimeImageTuneTests(ChimesRootMixin, TestCase):
 
     def test_slug_is_made_from_the_title_and_kept_unique(self):
         a = self.make_tune("Boar's Head", png_bytes(SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE), "a.png")
-        b = self.make_tune("Boar's Head", png_bytes(SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE), "b.png")
+        b = self.make_tune("Boar's Head", png_bytes(SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE), "b.png",
+                           song_version=2)
         self.assertEqual(a.slug, "boars-head")
         self.assertEqual(b.slug, "boars-head-2")
 

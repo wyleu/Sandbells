@@ -50,15 +50,18 @@ from pathlib import Path
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponseNotAllowed, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from . import chimes as chime_files
-from . import chime_marker, chime_midi, chime_notemap
-from .models import ChimeTune, ChimePage, ChimeOutputs, ChimeLyVersion, CHIME_LY_TIME_FORMAT
+from . import chime_catalogue, chime_marker, chime_midi, chime_notemap
+from .models import (
+    ChimeTune, ChimePage, ChimeOutputs, ChimeLyVersion, CHIME_LY_TIME_FORMAT,
+    ChimeBook, ChimeSong, ChimeSheetImage,
+)
 
 
 BELL_WARNING_MAX_LINES = 40
@@ -68,6 +71,17 @@ class ChimeTuneForm(forms.ModelForm):
     class Meta:
         model = ChimeTune
         fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields.get("song_version")
+        if field is not None:
+            field.required = False
+            field.initial = chime_catalogue.SONG_VERSION_DEFAULT
+
+    def clean_song_version(self):
+        return chime_catalogue.normalise_song_version(
+            self.cleaned_data.get("song_version"))
 
     def clean_source(self):
         source = self.cleaned_data.get("source")
@@ -136,8 +150,8 @@ class ChimeTuneAdmin(admin.ModelAdmin):
     form = ChimeTuneForm
     actions = [rerender_chimes]
     inlines = [ChimePageInline]
-    list_display = ["title", "order", "enable", "page_count", "on_the_bells", "rendered",
-                    "render_error"]
+    list_display = ["title", "song_version", "order", "enable", "page_count", "on_the_bells",
+                    "rendered", "render_error"]
     list_editable = ["order", "enable"]
     list_filter = ["enable"]
     search_fields = ["title", "notes"]
@@ -298,3 +312,125 @@ class ChimeOutputsAdmin(admin.ModelAdmin):
 
 
 admin.site.register(ChimeOutputs, ChimeOutputsAdmin)
+
+
+
+# Possible-song catalogue: the printed book lists, paper photos, a starter .ly.
+
+COLOURS_ILY_PATH = Path(__file__).resolve().parents[2] / "tools" / "chimes" / chime_catalogue.COLOURS_ILY
+
+
+class ChimeBookAdmin(admin.ModelAdmin):
+    list_display = ["name", "slug", "order", "song_count"]
+    prepopulated_fields = {"slug": ("name",)}
+    search_fields = ["name"]
+
+    @admin.display(description="Songs")
+    def song_count(self, book):
+        return book.songs.count()
+
+
+class ChimeSheetImageInline(admin.TabularInline):
+    model = ChimeSheetImage
+    extra = 1
+    fields = ("image", "kind", "note", "uploaded")
+    readonly_fields = ("uploaded",)
+
+
+class ChimeSongAdmin(admin.ModelAdmin):
+    inlines = [ChimeSheetImageInline]
+    list_display = ["title", "book", "page", "song_version", "enable", "status",
+                    "photo_count", "has_recording", "tune", "download_pack"]
+    list_editable = ["enable", "status", "song_version"]
+    list_filter = ["book", "status", "enable", "song_version"]
+    search_fields = ["title", "notes"]
+    autocomplete_fields = []
+    raw_id_fields = []
+    fields = (
+        "book", "page", "title", "song_version", "enable", "status", "notes",
+        "tune", "bell_numbers", "starter_ly", "recording",
+    )
+    readonly_fields = ("starter_ly",)
+
+    @admin.display(description="Photos")
+    def photo_count(self, song):
+        return song.images.count()
+
+    @admin.display(description="Recording", boolean=True)
+    def has_recording(self, song):
+        return bool(song.recording)
+
+    @admin.display(description="Pack")
+    def download_pack(self, song):
+        if not song.pk:
+            return ""
+        return format_html(
+            '<a href="{}">Download photos and a starter .ly</a>',
+            reverse("admin:bells_chimesong_pack", args=[song.pk]))
+
+    def get_urls(self):
+        return [path("<int:song_pk>/pack/",
+                     self.admin_site.admin_view(self.pack_view),
+                     name="bells_chimesong_pack")] + super().get_urls()
+
+    def pack_view(self, request, song_pk):
+        song = get_object_or_404(ChimeSong, pk=song_pk)
+        if not self.has_view_permission(request, song):
+            raise PermissionDenied
+        starter = ""
+        numbers = (song.bell_numbers or "").strip()
+        if numbers:
+            try:
+                starter = song.starter_text(numbers)
+            except chime_catalogue.ChimeNumbersError as e:
+                self.message_user(
+                    request, "The bell numbers could not be read: %s" % e,
+                    messages.ERROR)
+                return HttpResponseRedirect(
+                    reverse("admin:bells_chimesong_change", args=[song.pk]))
+        elif song.starter_ly:
+            starter = song.starter_ly.read().decode("utf-8")
+        colours = COLOURS_ILY_PATH.read_bytes() if starter and COLOURS_ILY_PATH.is_file() else None
+        photos = []
+        for image in song.images.all():
+            if image.image:
+                photos.append((Path(image.image.name).name, image.image.read()))
+        recording = None
+        if song.recording:
+            recording = (Path(song.recording.name).name, song.recording.read())
+        data = chime_catalogue.build_pack_zip(
+            song.title, song.song_version, song.short_name(),
+            starter or None, colours, photos, recording)
+        response = HttpResponse(data, content_type="application/zip")
+        response["Content-Disposition"] = 'attachment; filename="%s.zip"' % song.short_name()
+        return response
+
+    def save_model(self, request, obj, form, change):
+        # Save first so the starter .ly lands in catalogue/ly/<id>/.
+        if obj.tune_id:
+            obj.advance_status(chime_catalogue.STATUS_BUILT, save=False)
+        super().save_model(request, obj, form, change)
+        numbers = (obj.bell_numbers or "").strip()
+        if not numbers:
+            return
+        try:
+            text = chime_catalogue.starter_ly_from_text(obj.title, numbers)
+        except chime_catalogue.ChimeNumbersError as e:
+            self.message_user(
+                request, "The song was saved, but the bell numbers could not "
+                "be read: %s" % e, messages.ERROR)
+            return
+        obj.store_starter_ly(text)
+        obj.advance_status(chime_catalogue.STATUS_LY, save=False)
+        obj.save()
+        self.message_user(request, "A starter .ly was made from the bell numbers.")
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        song = form.instance
+        if song.images.exists():
+            song.advance_status(chime_catalogue.STATUS_PHOTO)
+
+
+admin.site.register(ChimeBook, ChimeBookAdmin)
+admin.site.register(ChimeSong, ChimeSongAdmin)

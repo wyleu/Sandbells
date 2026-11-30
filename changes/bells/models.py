@@ -180,14 +180,14 @@ import hashlib
 from pathlib import Path
 
 from django.core.files.base import ContentFile
-from django.core.validators import FileExtensionValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.text import slugify
 
 from . import chimes as chime_files
-from . import chime_marker, chime_midi, chime_notemap, chime_styles
+from . import chime_catalogue, chime_marker, chime_midi, chime_notemap, chime_styles
 
 CHIME_TITLE_MAX = 200
 CHIME_SLUG_MAX = 200
@@ -215,6 +215,12 @@ def _read_field_file(field_file) -> bytes:
 class ChimeTune(models.Model):
     """One handbell tune: an uploaded PDF (or image) and its page images."""
     title = models.CharField(max_length=CHIME_TITLE_MAX)
+    song_version = models.PositiveSmallIntegerField(
+        "Version", default=chime_catalogue.SONG_VERSION_DEFAULT,
+        validators=[MinValueValidator(chime_catalogue.SONG_VERSION_MIN)],
+        help_text="1 for the first arrangement of this title; 2, 3… for another "
+                  "(Congratulations, Jerusalem, Jesu Joy).  An older bundle with "
+                  "no version is version 1.")
     slug = models.SlugField(max_length=CHIME_SLUG_MAX, unique=True, blank=True,
                             help_text="Used in the page address; made from the title when blank")
     order = models.SmallIntegerField(default=CHIME_ORDER_DEFAULT,
@@ -281,12 +287,17 @@ class ChimeTune(models.Model):
                   "(the bundle's); differs from ly_sha256 after a revert")
 
     class Meta:
-        ordering = ["order", "title"]
+        ordering = ["order", "title", "song_version"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["title", "song_version"],
+                name="bells_chimetune_title_song_version"),
+        ]
 
     FILE_FIELDS = ("source", "source_black", "source_numbers", "source_ringing", "midi", "notemap", "ly")
 
     def __str__(self):
-        return self.title
+        return chime_catalogue.display_title(self.title, self.song_version)
 
     def pages_dir(self) -> Path:
         return chime_files.chimes_root() / chime_files.PAGES_DIR / str(self.pk)
@@ -627,3 +638,156 @@ class ChimeOutputs(models.Model):
     def as_dict(self):
         return {"midi_out": self.midi_out, "midi_port": self.midi_port,
                 "hdmi_audio": self.hdmi_audio, "sheet_style": self.sheet_style}
+
+
+# ---------------------------------------------------------------------------
+# Possible-song catalogue (paper sheets waiting to become a ChimeTune)
+# ---------------------------------------------------------------------------
+
+class ChimeBook(models.Model):
+    """One of the band's printed books (Book 1, Book 2, Hymns, Christmas)."""
+    name = models.CharField(max_length=CHIME_TITLE_MAX, unique=True)
+    slug = models.SlugField(max_length=CHIME_SLUG_MAX, unique=True)
+    order = models.PositiveSmallIntegerField(default=CHIME_ORDER_DEFAULT)
+
+    class Meta:
+        ordering = ["order", "name"]
+        verbose_name = "song book"
+
+    def __str__(self):
+        return self.name
+
+
+class ChimeSong(models.Model):
+    """A possible song: a printed listing, photos of the paper sheet, and
+    later a link to the playable ChimeTune.  A song not in a book (Gaudete,
+    The Bells of St Mary's) has no book and no page."""
+    book = models.ForeignKey(
+        ChimeBook, related_name="songs", on_delete=models.SET_NULL,
+        null=True, blank=True,
+        help_text="Leave blank if this song is not in one of the printed books.")
+    page = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Page in that book, if it has one.")
+    title = models.CharField(
+        "Title (as printed)", max_length=CHIME_TITLE_MAX)
+    song_version = models.PositiveSmallIntegerField(
+        "Version", default=chime_catalogue.SONG_VERSION_DEFAULT,
+        validators=[MinValueValidator(chime_catalogue.SONG_VERSION_MIN)],
+        help_text="1 for the first arrangement of this title; 2, 3… for another "
+                  "of the same name.  If two listings are the same tune, turn "
+                  "the poorer one off — do not delete it.")
+    enable = models.BooleanField(
+        default=True,
+        help_text="Turn this off if the same tune is listed again and this "
+                  "copy is the poorer one.  Do not delete it.")
+    status = models.CharField(
+        "How far along", max_length=chime_catalogue.STATUS_MAX,
+        choices=chime_catalogue.STATUS_CHOICES,
+        default=chime_catalogue.STATUS_DEFAULT)
+    notes = models.TextField(blank=True)
+    tune = models.ForeignKey(
+        ChimeTune, related_name="catalogue_songs", on_delete=models.SET_NULL,
+        null=True, blank=True, verbose_name="Playable tune on the Chimes page")
+    bell_numbers = models.TextField(
+        "Bell numbers", blank=True, help_text=chime_catalogue.NUMBERS_HELP)
+    starter_ly = models.FileField(
+        "Starter .ly", upload_to=chime_files.catalogue_starter_upload_to,
+        storage=chime_files.chime_storage, blank=True,
+        max_length=CHIME_FILE_NAME_MAX,
+        validators=[FileExtensionValidator(
+            [ext.lstrip(".") for ext in chime_files.LY_EXTENSIONS])])
+    recording = models.FileField(
+        "Reference recording", upload_to=chime_files.catalogue_audio_upload_to,
+        storage=chime_files.chime_storage, blank=True,
+        max_length=CHIME_FILE_NAME_MAX,
+        validators=[FileExtensionValidator(
+            [ext.lstrip(".") for ext in chime_files.AUDIO_EXTENSIONS])],
+        help_text="Optional: a recording of this tune to listen to.")
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["book__order", "page", "title", "song_version"]
+        verbose_name = "possible song"
+        verbose_name_plural = "possible songs"
+
+    def __str__(self):
+        name = chime_catalogue.display_title(self.title, self.song_version)
+        if self.book_id and self.page:
+            name = "%s p%s: %s" % (self.book, self.page, name)
+        elif self.book_id:
+            name = "%s: %s" % (self.book, name)
+        if not self.enable:
+            name = "%s (off)" % name
+        return name
+
+    def short_name(self) -> str:
+        return chime_catalogue.short_name(self.title, self.song_version)
+
+    def advance_status(self, reached: str, save=True):
+        """Move the status forward, never backward, when something new is added."""
+        order = [c[0] for c in chime_catalogue.STATUS_CHOICES]
+        if reached not in order:
+            return
+        if order.index(self.status) < order.index(reached):
+            self.status = reached
+            if save and self.pk:
+                self.save(update_fields=["status", "updated"])
+
+    def store_starter_ly(self, text: str):
+        """Save the generated starter .ly (replacing a previous one)."""
+        name = chime_catalogue.STARTER_LY_NAME
+        if self.starter_ly:
+            self.starter_ly.delete(save=False)
+        self.starter_ly.save(name, ContentFile(text.encode("utf-8")), save=False)
+
+    def starter_text(self, numbers=None) -> str:
+        """A starter .ly from these (or the stored) numbers, or ''."""
+        text = numbers if numbers is not None else self.bell_numbers
+        if not (text or "").strip():
+            return ""
+        return chime_catalogue.starter_ly_from_text(self.title, text)
+
+
+class ChimeSheetImage(models.Model):
+    """A photo or PDF of the paper sheet for one possible song."""
+    song = models.ForeignKey(
+        ChimeSong, related_name="images", on_delete=models.CASCADE)
+    image = models.FileField(
+        "Photo or PDF", upload_to=chime_files.catalogue_sheet_upload_to,
+        storage=chime_files.chime_storage, max_length=CHIME_FILE_NAME_MAX,
+        validators=[FileExtensionValidator(
+            [ext.lstrip(".") for ext in chime_files.ALLOWED_EXTENSIONS])])
+    kind = models.CharField(
+        "Kind of sheet", max_length=chime_catalogue.SHEET_KIND_MAX,
+        choices=chime_catalogue.SHEET_KIND_CHOICES,
+        default=chime_catalogue.SHEET_KIND_DEFAULT)
+    note = models.CharField(max_length=CHIME_LY_NOTE_MAX, blank=True)
+    uploaded = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["uploaded", "pk"]
+        verbose_name = "paper sheet photo"
+
+    def __str__(self):
+        return Path(self.image.name).name if self.image else "photo"
+
+
+@receiver(post_delete, sender=ChimeSong)
+def _chime_song_deleted(sender, instance, **kwargs):
+    import shutil
+    for field in ("starter_ly", "recording"):
+        f = getattr(instance, field)
+        if f:
+            chime_files.chime_storage.delete(f.name)
+    if instance.pk is not None:
+        root = chime_files.chimes_root()
+        for sub in (chime_files.CATALOGUE_SHEETS_DIR,
+                    chime_files.CATALOGUE_AUDIO_DIR,
+                    chime_files.CATALOGUE_LY_DIR):
+            shutil.rmtree(root / sub / str(instance.pk), ignore_errors=True)
+
+
+@receiver(post_delete, sender=ChimeSheetImage)
+def _chime_sheet_image_deleted(sender, instance, **kwargs):
+    if instance.image:
+        chime_files.chime_storage.delete(instance.image.name)

@@ -67,6 +67,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "changes" / "bells"))
 
 import bell_map                                  # noqa: E402
+import chime_catalogue                           # noqa: E402
 import chime_marker                              # noqa: E402
 import zss2ly                                    # noqa: E402
 
@@ -991,6 +992,10 @@ def main(argv=None):
     ap.add_argument("--lilypond-bin", help="folder holding the lilypond program to use")
     ap.add_argument("--chime-build", default=str(HERE / "chime-build"),
                     help="the chime-build program (default: the one next to ly2chime)")
+    ap.add_argument("--song-version", type=int,
+                    default=chime_catalogue.SONG_VERSION_DEFAULT,
+                    help="arrangement version for this title, passed to chime-build "
+                         "(default %(default)s)")
     args = ap.parse_args(argv)
 
     src = Path(args.ly).expanduser().resolve()
@@ -1193,6 +1198,8 @@ def main(argv=None):
         cmd.append("--allow")
     if args.pages_ok:
         cmd.append("--pages-ok")
+    if args.song_version != chime_catalogue.SONG_VERSION_DEFAULT:
+        cmd.extend(["--song-version", str(chime_catalogue.normalise_song_version(args.song_version))])
     print("step 4: " + " ".join(cmd))
     env = dict(os.environ)
     if args.lilypond_bin:

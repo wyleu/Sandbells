@@ -53,6 +53,14 @@ LY_HISTORY_SHA_CHARS = 8
 MIDI_EXTENSIONS = (".mid", ".midi")
 NOTEMAP_EXTENSIONS = (".json",)
 PAGE_IMAGE_FORMAT = "png"
+
+# Possible-song catalogue (paper photos, a starter .ly, an optional recording)
+CATALOGUE_DIR = "catalogue"
+CATALOGUE_SHEETS_DIR = "catalogue/sheets"
+CATALOGUE_AUDIO_DIR = "catalogue/audio"
+CATALOGUE_LY_DIR = "catalogue/ly"
+CATALOGUE_FOLDER_FALLBACK = "new"
+AUDIO_EXTENSIONS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac")
 PAGE_FILE_TEMPLATE = "page-{number:03d}.png"
 
 SHEET_STYLES = chime_styles.SHEET_STYLES
@@ -141,6 +149,24 @@ def ly_history_upload_to(instance, filename) -> str:
 def ly_history_name(when, sha: str) -> str:
     return LY_HISTORY_NAME.format(stamp=when.strftime(LY_HISTORY_STAMP),
                                   sha8=sha[:LY_HISTORY_SHA_CHARS])
+
+
+def _catalogue_upload_to(root: str, instance, filename) -> str:
+    """catalogue/.../<song id>/<filename>; 'new' until the song has been saved."""
+    folder = getattr(instance, "song_id", None) or getattr(instance, "pk", None) or CATALOGUE_FOLDER_FALLBACK
+    return "%s/%s/%s" % (root, folder, Path(filename).name)
+
+
+def catalogue_sheet_upload_to(instance, filename) -> str:
+    return _catalogue_upload_to(CATALOGUE_SHEETS_DIR, instance, filename)
+
+
+def catalogue_audio_upload_to(instance, filename) -> str:
+    return _catalogue_upload_to(CATALOGUE_AUDIO_DIR, instance, filename)
+
+
+def catalogue_starter_upload_to(instance, filename) -> str:
+    return _catalogue_upload_to(CATALOGUE_LY_DIR, instance, filename)
 
 
 def ly_include_name_ok(name: str) -> bool:

@@ -72,6 +72,7 @@ import chime_midi                                # noqa: E402
 import chime_notemap                             # noqa: E402
 import chime_styles                              # noqa: E402
 import chime_ringing                             # noqa: E402
+import chime_catalogue                           # noqa: E402
 
 NOTEMAP_ILY = HERE / "chime-notemap.ily"
 STYLE_ILY = HERE / "chime-sheet-style.ily"
@@ -302,6 +303,10 @@ def main(argv=None):
     ap.add_argument("--tempo", type=float, default=DEFAULT_TEMPO_BPM,
                     help="quarter notes a minute when the tune has no \\midi (default %(default)s)")
     ap.add_argument("--lilypond", default=os.environ.get("LILYPOND", "lilypond"))
+    ap.add_argument("--song-version", type=int,
+                    default=chime_catalogue.SONG_VERSION_DEFAULT,
+                    help="arrangement version for this title, stored as song_version "
+                         "in tune.json (default %(default)s).  Not the bundle format.")
     args = ap.parse_args(argv)
 
     ly = Path(args.ly).resolve()
@@ -482,7 +487,9 @@ def main(argv=None):
         for name, path in includes:
             shutil.copyfile(path, bundle / name)
         # v1 keys (pdf, pages) stay the coloured files, so an older chime_load still works
+        song_version = chime_catalogue.normalise_song_version(args.song_version)
         meta = {"format": BUNDLE_FORMAT, "version": BUNDLE_VERSION, "title": title,
+                chime_catalogue.BUNDLE_SONG_VERSION_KEY: song_version,
                 "slug": slug, "source": ly.name, "pdf": chime_styles.STYLE_PDF_NAME[
                     chime_styles.SHEET_STYLE_COLOURED],
                 "midi": "tune.midi",

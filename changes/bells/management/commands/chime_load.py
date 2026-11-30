@@ -1,9 +1,15 @@
 """manage.py chime_load [FILE] [--title T] [--order N] [--disable]
 
-Add (or update, by title) a handbell tune for the Chimes page from a PDF or
+Add (or update, by title and version) a handbell tune for the Chimes page from a PDF or
 an image, and make its page images.  With no FILE it loads the sample tune
 kept in the repo (The Boars Head Carol).  Running it again with the same
 file changes nothing.
+
+Matching is by title and version.  --song-version N, or the bundle's
+song_version field, selects the arrangement (Congratulations v1 and v2
+stay separate).  An older bundle with no song_version is version 1, so a
+tune already loaded (God Rest, St Mary's) is updated, not duplicated.
+The bundle format field "version" is not used for this.
 
 FILE may also be a chime-build bundle (tools/chimes/chime-build): its folder
 or its .chime.zip.  The bundle's score.pdf becomes the sheet, and its MIDI
@@ -27,6 +33,7 @@ from pathlib import Path
 from django.core.files import File
 from django.core.management.base import BaseCommand, CommandError
 
+from bells import chime_catalogue
 from bells import chime_marker
 from bells import chime_styles
 from bells import chimes as chime_files
@@ -67,6 +74,36 @@ class Command(BaseCommand):
         parser.add_argument("--order", type=int, default=CHIME_ORDER_DEFAULT,
                             help="menu position, lowest first (default %(default)s)")
         parser.add_argument("--disable", action="store_true", help="load it hidden from the menu")
+        parser.add_argument("--song-version", type=int,
+                            help="arrangement version for this title "
+                                 "(default: the bundle's song_version, else 1)")
+
+    def _tune_for(self, title, song_version):
+        """The existing ChimeTune with this title and version, or a new one."""
+        tune = ChimeTune.objects.filter(title=title, song_version=song_version).first()
+        created = tune is None
+        if created:
+            tune = ChimeTune(title=title, song_version=song_version)
+        return tune, created
+
+    def _link_catalogue(self, tune):
+        """If exactly one unmatched catalogue song has this title and version,
+        point it at this tune.  Several matches are left for admin."""
+        from bells.models import ChimeSong
+        matches = ChimeSong.objects.filter(
+            title=tune.title, song_version=tune.song_version, tune__isnull=True)
+        count = matches.count()
+        if count == 1:
+            song = matches.get()
+            song.tune = tune
+            song.advance_status(chime_catalogue.STATUS_BUILT, save=False)
+            song.save()
+            self.stdout.write("  linked catalogue song: %s" % song)
+        elif count > 1:
+            self.stdout.write(
+                "  NOTE: %d catalogue songs share this title and version; "
+                "link the right one in admin (if they are the same tune, "
+                "turn the poorer one off; do not delete it)." % count)
 
     def handle(self, *args, **opts):
         path = Path(opts["file"]) if opts["file"] else SAMPLE_FILE
@@ -85,11 +122,9 @@ class Command(BaseCommand):
         if not title and kind == "pdf":
             title = pdf_title(path)
         title = title or path.stem.replace("-", " ").replace("_", " ")
+        song_version = chime_catalogue.song_version_from_bundle({}, opts.get("song_version"))
 
-        tune = ChimeTune.objects.filter(title=title).first()
-        created = tune is None
-        if created:
-            tune = ChimeTune(title=title)
+        tune, created = self._tune_for(title, song_version)
         tune.order = opts["order"]
         tune.enable = not opts["disable"]
 
@@ -103,8 +138,10 @@ class Command(BaseCommand):
             raise CommandError(str(e))
 
         self.stdout.write("%s %s: %d page(s), /chimes/%s/"
-                          % ("added" if created else "updated", tune.title,
+                          % ("added" if created else "updated",
+                             chime_catalogue.display_title(tune.title, tune.song_version),
                              tune.page_count, tune.slug))
+        self._link_catalogue(tune)
 
     def load_bundle(self, path, opts):
         if path.is_dir():
@@ -142,10 +179,8 @@ class Command(BaseCommand):
         if not chime_files.pdftoppm_path():
             raise CommandError(chime_files.MISSING_POPPLER_MESSAGE)
         title = opts["title"] or meta.get("title") or folder.name
-        tune = ChimeTune.objects.filter(title=title).first()
-        created = tune is None
-        if created:
-            tune = ChimeTune(title=title)
+        song_version = chime_catalogue.song_version_from_bundle(meta, opts.get("song_version"))
+        tune, created = self._tune_for(title, song_version)
         tune.order = opts["order"]
         tune.enable = not opts["disable"]
         slug = meta.get("slug") or ""
@@ -172,9 +207,11 @@ class Command(BaseCommand):
         extras = [s for s in tune.available_styles() if s != chime_styles.SHEET_STYLE_COLOURED]
         style_note = (", styles: %s" % ", ".join(tune.available_styles())) if extras else ""
         self.stdout.write("%s %s from bundle: %d page(s), MIDI and note map%s%s, /chimes/%s/"
-                          % ("added" if created else "updated", tune.title,
+                          % ("added" if created else "updated",
+                             chime_catalogue.display_title(tune.title, tune.song_version),
                              tune.page_count,
                              ", LilyPond source" if ly_path else "", style_note, tune.slug))
+        self._link_catalogue(tune)
         missing = chime_styles.missing_styles_note(tune.available_styles())
         if missing:
             self.stdout.write("  NOTE: %s" % missing)
