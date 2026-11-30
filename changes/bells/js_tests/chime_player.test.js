@@ -27,3 +27,16 @@ test("the dot's event is the last one at or before now", () => {
   assert.equal(cp.eventAt(ev, 1.5), 1);
   assert.equal(cp.eventAt(ev, 9), 2);
 });
+
+test("the image address includes the style and the page", () => {
+  const tmpl = "/chimes/carol/__PAGE__/image.png?style=__STYLE__&v=abc-__STYLE__";
+  assert.equal(cp.imageUrl(tmpl, 1, "black"), "/chimes/carol/1/image.png?style=black&v=abc-black");
+  assert.equal(cp.imageUrl(tmpl, 2, "numbers"), "/chimes/carol/2/image.png?style=numbers&v=abc-numbers");
+});
+
+test("the shown style is the one the tune has, else coloured", () => {
+  assert.equal(cp.pickedStyle("numbers", ["coloured", "black", "numbers"], "coloured"), "numbers");
+  assert.equal(cp.pickedStyle("numbers", ["coloured"], "coloured"), "coloured");
+  assert.equal(cp.pickedStyle("black", [], "coloured"), "coloured");
+  assert.equal(cp.pickedStyle("", ["black"], "coloured"), "black");
+});

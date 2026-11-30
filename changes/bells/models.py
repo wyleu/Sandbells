@@ -187,7 +187,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from . import chimes as chime_files
-from . import chime_marker, chime_midi, chime_notemap
+from . import chime_marker, chime_midi, chime_notemap, chime_styles
 
 CHIME_TITLE_MAX = 200
 CHIME_SLUG_MAX = 200
@@ -228,6 +228,20 @@ class ChimeTune(models.Model):
             [ext.lstrip(".") for ext in chime_files.ALLOWED_EXTENSIONS])],
         help_text="A PDF (each page becomes one screen) or a single image")
     source_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
+    source_black = models.FileField(
+        "black-notes PDF", upload_to=chime_files.SOURCES_DIR, storage=chime_files.chime_storage,
+        blank=True, max_length=CHIME_FILE_NAME_MAX,
+        validators=[FileExtensionValidator(
+            [ext.lstrip(".") for ext in chime_files.PDF_EXTENSIONS])],
+        help_text="Optional: the black-notes score from chime-build, so the sheet can be re-made")
+    source_numbers = models.FileField(
+        "numbers-only PDF", upload_to=chime_files.SOURCES_DIR, storage=chime_files.chime_storage,
+        blank=True, max_length=CHIME_FILE_NAME_MAX,
+        validators=[FileExtensionValidator(
+            [ext.lstrip(".") for ext in chime_files.PDF_EXTENSIONS])],
+        help_text="Optional: the numbers-only score from chime-build, so the sheet can be re-made")
+    source_black_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
+    source_numbers_sha256 = models.CharField(max_length=CHIME_SHA256_LEN, blank=True, editable=False)
     page_count = models.SmallIntegerField(default=0, editable=False)
     rendered = models.DateTimeField(null=True, blank=True, editable=False)
     render_error = models.TextField(blank=True, editable=False)
@@ -262,7 +276,7 @@ class ChimeTune(models.Model):
     class Meta:
         ordering = ["order", "title"]
 
-    FILE_FIELDS = ("source", "midi", "notemap", "ly")
+    FILE_FIELDS = ("source", "source_black", "source_numbers", "midi", "notemap", "ly")
 
     def __str__(self):
         return self.title
@@ -295,6 +309,24 @@ class ChimeTune(models.Model):
             suffix = "-%d" % n
             slug = base[:CHIME_SLUG_MAX - len(suffix)] + suffix
         return slug
+
+    def style_source(self, style: str):
+        """The FileField for this style's PDF or image, or None."""
+        name = chime_styles.STYLE_SOURCE_FIELD.get(chime_styles.normalise_style(style))
+        return getattr(self, name, None) if name else None
+
+    def available_styles(self) -> list[str]:
+        """Sheet styles that have at least one page image, coloured first."""
+        have = set(self.pages.values_list("style", flat=True).distinct())
+        return [s for s in chime_styles.SHEET_STYLES if s in have]
+
+    def page_for(self, number: int, style: str):
+        """The ChimePage for this number and style, or the coloured fallback, or None."""
+        style = chime_styles.normalise_style(style)
+        page = self.pages.filter(number=number, style=style).first()
+        if page is None and style != chime_styles.SHEET_STYLE_FALLBACK:
+            page = self.pages.filter(number=number, style=chime_styles.SHEET_STYLE_FALLBACK).first()
+        return page
 
     def save(self, *args, render=True, **kwargs):
         """Save, then (re)make the page images when the source is new or changed.
@@ -411,17 +443,33 @@ class ChimeTune(models.Model):
             for n in played if n.pitch not in allowed)
 
     def render_pages(self, force=False) -> bool:
-        """Make the PNG pages from the source.  False if they were already up to
-        date.  Raises chimes.ChimeRenderError."""
+        """Make the PNG pages from each style's PDF (or the single source).
+        False if they were already up to date.  Raises chimes.ChimeRenderError."""
         if not self.source:
             return False
-        source = Path(self.source.path)
-        sha = chime_files.file_sha256(source)
-        if (not force and sha == self.source_sha256 and self.page_count
-                and self.pages.count() == self.page_count):
+        styles = [s for s in chime_styles.SHEET_STYLES if self.style_source(s)]
+        shas = {}
+        stored = {
+            chime_styles.SHEET_STYLE_COLOURED: self.source_sha256,
+            chime_styles.SHEET_STYLE_BLACK: self.source_black_sha256,
+            chime_styles.SHEET_STYLE_NUMBERS: self.source_numbers_sha256,
+        }
+        for style in styles:
+            field = self.style_source(style)
+            shas[style] = chime_files.file_sha256(Path(field.path))
+        all_present = (
+            self.page_count
+            and all(self.pages.filter(style=style).count() == self.page_count
+                    for style in styles)
+            and set(styles) == set(self.available_styles()))
+        hashes_ok = all(shas[style] == stored[style] for style in styles)
+        if not force and all_present and hashes_ok:
             return False
         try:
-            files = chime_files.render_source(source, self.pages_dir())
+            made = {}
+            for style in styles:
+                dest = chime_files.style_pages_dir(self.pages_dir(), style)
+                made[style] = chime_files.render_source(Path(self.style_source(style).path), dest)
         except chime_files.ChimeRenderError as e:
             self.render_error = str(e)
             ChimeTune.objects.filter(pk=self.pk).update(render_error=self.render_error)
@@ -429,33 +477,46 @@ class ChimeTune(models.Model):
         from PIL import Image
         root = chime_files.chimes_root()
         self.pages.all().delete()
-        for number, f in enumerate(files, start=1):
-            with Image.open(f) as im:
-                width, height = im.size
-            ChimePage.objects.create(tune=self, number=number,
-                                     image=f.relative_to(root).as_posix(),
-                                     width=width, height=height)
-        self.source_sha256 = sha
-        self.page_count = len(files)
+        coloured_files = made[chime_styles.SHEET_STYLE_COLOURED]
+        for style, files in made.items():
+            for number, f in enumerate(files, start=1):
+                with Image.open(f) as im:
+                    width, height = im.size
+                ChimePage.objects.create(tune=self, number=number, style=style,
+                                         image=f.relative_to(root).as_posix(),
+                                         width=width, height=height)
+        self.source_sha256 = shas.get(chime_styles.SHEET_STYLE_COLOURED, "")
+        self.source_black_sha256 = shas.get(chime_styles.SHEET_STYLE_BLACK, "")
+        self.source_numbers_sha256 = shas.get(chime_styles.SHEET_STYLE_NUMBERS, "")
+        self.page_count = len(coloured_files)
         self.rendered = timezone.now()
         self.render_error = ""
         ChimeTune.objects.filter(pk=self.pk).update(
-            source_sha256=self.source_sha256, page_count=self.page_count,
+            source_sha256=self.source_sha256,
+            source_black_sha256=self.source_black_sha256,
+            source_numbers_sha256=self.source_numbers_sha256,
+            page_count=self.page_count,
             rendered=self.rendered, render_error=self.render_error)
         return True
+
+
 
 
 class ChimePage(models.Model):
     """One generated screen of a tune (made by ChimeTune.render_pages)."""
     tune = models.ForeignKey("ChimeTune", related_name="pages", on_delete=models.CASCADE)
     number = models.PositiveSmallIntegerField()
+    style = models.CharField(max_length=chime_files.SHEET_STYLE_MAX,
+                             choices=[(s, chime_styles.SHEET_STYLE_LABELS[s])
+                                      for s in chime_styles.SHEET_STYLES],
+                             default=chime_styles.SHEET_STYLE_FALLBACK)
     image = models.FileField(storage=chime_files.chime_storage, max_length=CHIME_FILE_NAME_MAX)
     width = models.PositiveSmallIntegerField(default=0)
     height = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
-        ordering = ["tune", "number"]
-        unique_together = [("tune", "number")]
+        ordering = ["tune", "style", "number"]
+        unique_together = [("tune", "number", "style")]
 
     def __str__(self):
         return "%s p%d" % (self.tune.title, self.number)
@@ -531,6 +592,12 @@ class ChimeOutputs(models.Model):
         help_text="ALSA sequencer port for aplaymidi -p, e.g. 14:0 or a client name; "
                   "blank: the setting, else the first allowed port. Never the Pico.")
     hdmi_audio = models.BooleanField("HDMI audio", default=False)
+    sheet_style = models.CharField(
+        "sheet style", max_length=chime_files.SHEET_STYLE_MAX,
+        choices=[(s, chime_styles.SHEET_STYLE_LABELS[s])
+                 for s in chime_styles.SHEET_STYLES],
+        default=chime_styles.SHEET_STYLE_DEFAULT,
+        help_text="How the tune sheet is shown: coloured notes, black notes, or numbers only")
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -538,10 +605,11 @@ class ChimeOutputs(models.Model):
         verbose_name_plural = "chimes player outputs"
 
     def __str__(self):
-        return "MIDI out %s%s, HDMI audio %s" % (
+        return "MIDI out %s%s, HDMI audio %s, sheet %s" % (
             "on" if self.midi_out else "off",
             " (%s)" % self.midi_port if self.midi_port else "",
-            "on" if self.hdmi_audio else "off")
+            "on" if self.hdmi_audio else "off",
+            chime_styles.SHEET_STYLE_LABELS.get(self.sheet_style, self.sheet_style))
 
     @classmethod
     def current(cls):
@@ -550,9 +618,10 @@ class ChimeOutputs(models.Model):
             from . import chime_player
             cfg = chime_player.player_config()
             row, _ = cls.objects.get_or_create(pk=CHIME_OUTPUTS_PK, defaults={
-                "midi_out": cfg["midi_out"], "hdmi_audio": cfg["hdmi_audio"]})
+                "midi_out": cfg["midi_out"], "hdmi_audio": cfg["hdmi_audio"],
+                "sheet_style": cfg["sheet_style"]})
         return row
 
     def as_dict(self):
         return {"midi_out": self.midi_out, "midi_port": self.midi_port,
-                "hdmi_audio": self.hdmi_audio}
+                "hdmi_audio": self.hdmi_audio, "sheet_style": self.sheet_style}

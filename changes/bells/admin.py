@@ -257,7 +257,11 @@ admin.site.register(ChimeTune, ChimeTuneAdmin)
 class ChimeOutputsForm(forms.ModelForm):
     class Meta:
         model = ChimeOutputs
-        fields = ["midi_out", "midi_port", "hdmi_audio"]
+        fields = ["midi_out", "midi_port", "hdmi_audio", "sheet_style"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["sheet_style"].required = False
 
     def clean_midi_port(self):
         from . import chime_player
@@ -266,11 +270,16 @@ class ChimeOutputsForm(forms.ModelForm):
             raise forms.ValidationError("That is the Pico's port (ingest_midi reads it).")
         return value
 
+    def clean_sheet_style(self):
+        from . import chime_styles
+        return chime_styles.normalise_style(
+            self.cleaned_data.get("sheet_style"), chime_styles.SHEET_STYLE_DEFAULT)
+
 
 class ChimeOutputsAdmin(admin.ModelAdmin):
     """The one row of player switches (also on the Chimes screen)."""
     form = ChimeOutputsForm
-    list_display = ["__str__", "midi_out", "midi_port", "hdmi_audio", "updated"]
+    list_display = ["__str__", "midi_out", "midi_port", "hdmi_audio", "sheet_style", "updated"]
     readonly_fields = ("allowed_ports",)
 
     @admin.display(description="Allowed MIDI ports now (aplaymidi -l, Pico left out)")

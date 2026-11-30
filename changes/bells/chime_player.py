@@ -19,7 +19,8 @@ Settings, all optional, read with defaults (no settings file is edited):
   /etc/sandbells/settings.json  {"chimes": {
       "midi_out": true, "midi_port": "", "midi_exclude": [],
       "hdmi_audio": false, "hdmi_device": "hdmi:CARD=vc4hdmi,DEV=0",
-      "soundfont": ..., "gain": 0.6, "program_changes": false}}
+      "soundfont": ..., "gain": 0.6, "program_changes": false,
+      "sheet_style": "numbers"}}
   or Django settings SANDBELLS_CHIMES_MIDI_PORT, SANDBELLS_CHIMES_HDMI_DEVICE,
   SANDBELLS_CHIMES_SOUNDFONT, SANDBELLS_CHIMES_GAIN, SANDBELLS_CHIMES_PLAYER_STATE.
 The default soundfont is the Sandbach 8-bell font when it is installed,
@@ -41,7 +42,7 @@ from pathlib import Path
 from django.conf import settings
 
 from bells import chimes as chime_files
-from bells import chime_driver, chime_midi, chime_notemap
+from bells import chime_driver, chime_midi, chime_notemap, chime_styles
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -134,6 +135,9 @@ def player_config() -> dict:
         "gain": float(pick(SETTING_GAIN, "gain", DEFAULT_GAIN)),
         "fluidsynth": str(js.get("fluidsynth") or FLUIDSYNTH),
         "program_changes": bool(js.get("program_changes", False)),
+        "sheet_style": chime_styles.normalise_style(
+            pick(None, "sheet_style", chime_styles.SHEET_STYLE_DEFAULT),
+            chime_styles.SHEET_STYLE_DEFAULT),
     }
 
 
@@ -203,8 +207,9 @@ def outputs():
     return ChimeOutputs.current()
 
 
-def set_outputs(midi_out=None, hdmi_audio=None, midi_port=None) -> dict:
-    """Change the switches (None: leave as it is).  Raises PlayerError for the Pico."""
+def set_outputs(midi_out=None, hdmi_audio=None, midi_port=None, sheet_style=None) -> dict:
+    """Change the switches (None: leave as it is).  Raises PlayerError for the Pico
+    or an unknown sheet style."""
     row = outputs()
     if midi_port is not None:
         midi_port = str(midi_port).strip()
@@ -216,6 +221,11 @@ def set_outputs(midi_out=None, hdmi_audio=None, midi_port=None) -> dict:
         row.midi_out = bool(midi_out)
     if hdmi_audio is not None:
         row.hdmi_audio = bool(hdmi_audio)
+    if sheet_style is not None:
+        wanted = chime_styles.normalise_style(sheet_style, default="")
+        if not wanted:
+            raise PlayerError("sheet style must be coloured, black or numbers")
+        row.sheet_style = wanted
     row.save()
     return row.as_dict()
 

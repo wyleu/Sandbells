@@ -28,6 +28,7 @@ from django.core.files import File
 from django.core.management.base import BaseCommand, CommandError
 
 from bells import chime_marker
+from bells import chime_styles
 from bells import chimes as chime_files
 from bells.models import ChimeTune, CHIME_ORDER_DEFAULT
 
@@ -153,6 +154,7 @@ class Command(BaseCommand):
             with open(f, "rb") as fh:
                 getattr(tune, field).save("%s-%s" % (slug, f.name) if slug else f.name,
                                           File(fh), save=False)
+        self._store_style_pdfs(tune, folder, meta, slug, files["pdf"])
         ly_path, includes = self._bundle_ly(folder, meta)
         old_ly_dir = tune.ly_dir()
         if ly_path:
@@ -167,10 +169,14 @@ class Command(BaseCommand):
             self._store_includes(tune, includes)
             if old_ly_dir and old_ly_dir != tune.ly_dir():
                 shutil.rmtree(old_ly_dir, ignore_errors=True)
-        self.stdout.write("%s %s from bundle: %d page(s), MIDI and note map%s, /chimes/%s/"
+        extras = [s for s in tune.available_styles() if s != chime_styles.SHEET_STYLE_COLOURED]
+        style_note = (", styles: %s" % ", ".join(tune.available_styles())) if extras else ""
+        self.stdout.write("%s %s from bundle: %d page(s), MIDI and note map%s%s, /chimes/%s/"
                           % ("added" if created else "updated", tune.title,
                              tune.page_count,
-                             ", LilyPond source" if ly_path else "", tune.slug))
+                             ", LilyPond source" if ly_path else "", style_note, tune.slug))
+        if not extras:
+            self.stdout.write("  NOTE: %s" % chime_styles.V1_MISSING_STYLES_NOTE)
         if ly_path:
             found = chime_marker.read_marker(ly_path.read_text(errors="replace"))
             if found["ours"]:
@@ -184,6 +190,26 @@ class Command(BaseCommand):
             self.stdout.write("WARNING: %d note(s) are not on the 8 bells, e.g. %s. "
                               "Rebuild with ly2chime."
                               % (len(lines), lines[0]))
+
+
+    def _store_style_pdfs(self, tune, folder, meta, slug, coloured_pdf):
+        """Keep the black and numbers-only PDFs (bundle v2) so the sheet can
+        be re-made on this Pi.  A v1 bundle has neither; those fields are cleared."""
+        styles = meta.get(chime_styles.BUNDLE_STYLES_KEY) or {}
+        for style in (chime_styles.SHEET_STYLE_BLACK, chime_styles.SHEET_STYLE_NUMBERS):
+            field_name = chime_styles.STYLE_SOURCE_FIELD[style]
+            field = getattr(tune, field_name)
+            info = styles.get(style) if isinstance(styles, dict) else None
+            name = (info or {}).get("pdf") if isinstance(info, dict) else ""
+            path = folder / name if name else None
+            if not (path and path.is_file() and path.resolve() != coloured_pdf.resolve()):
+                if field:
+                    field.delete(save=False)
+                setattr(tune, field_name, "")
+                continue
+            save_as = "%s-%s" % (slug, path.name) if slug else path.name
+            with open(path, "rb") as fh:
+                field.save(save_as, File(fh), save=False)
 
     def _bundle_ly(self, folder, meta):
         """(path of the bundle's source.ly, [(name, path) of its includes]),

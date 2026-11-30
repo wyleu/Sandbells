@@ -15,7 +15,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from bells import bell_map
-from bells import chime_player
+from bells import chime_player, chime_styles
 from bells import chimes as chime_files
 from bells.controls import client_ip, is_local
 from bells.models import ChimeTune, ChimePage
@@ -32,15 +32,37 @@ def _menu():
     return ChimeTune.objects.filter(enable=True).order_by("order", "title")
 
 
+def _requested_style(tune):
+    """The saved sheet style if this tune has it, otherwise the coloured sheet."""
+    wanted = chime_styles.normalise_style(chime_player.outputs().sheet_style)
+    have = tune.available_styles()
+    if wanted in have:
+        return wanted
+    if chime_styles.SHEET_STYLE_FALLBACK in have:
+        return chime_styles.SHEET_STYLE_FALLBACK
+    return have[0] if have else chime_styles.SHEET_STYLE_FALLBACK
+
+
+def _image_url(tune, number, style):
+    """Cache-safe address of one page image: style in the query and in v=."""
+    style = chime_styles.normalise_style(style)
+    sha = (tune.source_sha256 or "")[:12]
+    return "%s?style=%s&v=%s-%s" % (
+        reverse("chime_image", args=[tune.slug, number]), style, sha, style)
+
+
 def _page_context(tune, number):
-    page = get_object_or_404(ChimePage, tune=tune, number=number)
+    style = _requested_style(tune)
+    page = tune.page_for(number, style)
+    if page is None:
+        raise Http404("page image missing; re-make it in the admin")
     prev_n = number - 1 if number > FIRST_PAGE else None
     next_n = number + 1 if number < tune.page_count else None
     return {
         "tune": tune,
         "page": page,
-        "image_url": "%s?v=%s" % (reverse("chime_image", args=[tune.slug, number]),
-                                  tune.source_sha256[:12]),
+        "sheet_style": style,
+        "image_url": _image_url(tune, number, style),
         "prev_url": reverse("chime_page", args=[tune.slug, prev_n]) if prev_n else "",
         "next_url": reverse("chime_page", args=[tune.slug, next_n]) if next_n else "",
         "full_url": reverse("chime_full", args=[tune.slug, number]),
@@ -65,6 +87,18 @@ def _player_context(tune):
         "outputs_url": reverse("chime_player_outputs"),
         "ports_url": reverse("chime_player_ports"),
         "outputs": chime_player.outputs().as_dict(),
+        "sheet_styles": [
+            {"id": s, "label": chime_styles.SHEET_STYLE_LABELS[s],
+             "available": s in tune.available_styles()}
+            for s in chime_styles.SHEET_STYLES
+        ],
+        "style_note": (chime_styles.V1_MISSING_STYLES_NOTE
+                       if len(tune.available_styles()) < len(chime_styles.SHEET_STYLES)
+                       else ""),
+        "image_url_template": "%s?style=__STYLE__&v=%s-__STYLE__" % (
+            reverse("chime_image", args=[tune.slug, PAGE_PLACEHOLDER]
+                    ).replace(str(PAGE_PLACEHOLDER), "__PAGE__"),
+            (tune.source_sha256 or "")[:12]),
         "notemap_url": ("%s?v=%s" % (reverse("chime_notemap", args=[tune.slug]),
                                      tune.pub_date.strftime("%Y%m%d%H%M%S"))
                         if tune.notemap else ""),
@@ -108,10 +142,13 @@ def chime_full(request, slug, page=FIRST_PAGE):
 
 def chime_image(request, slug, page):
     """The PNG itself.  MEDIA is not served by nginx, so Django sends it; the
-    ?v= in the address changes on re-upload, so it can be cached for long."""
+    ?v= in the address changes on re-upload, so it can be cached for long.
+    ?style=coloured|black|numbers picks the sheet; missing styles fall back
+    to the coloured page."""
     tune = get_object_or_404(ChimeTune, slug=slug)
-    p = get_object_or_404(ChimePage, tune=tune, number=page)
-    if not p.image or not p.image.storage.exists(p.image.name):
+    style = chime_styles.normalise_style(request.GET.get("style"))
+    p = tune.page_for(page, style)
+    if p is None or not p.image or not p.image.storage.exists(p.image.name):
         raise Http404("page image missing; re-make it in the admin")
     response = FileResponse(p.image.open("rb"), content_type="image/png")
     patch_cache_control(response, public=True, max_age=chime_files.IMAGE_CACHE_SECONDS)
@@ -216,7 +253,7 @@ def chime_player_stop(request):
 
 @require_POST
 def chime_player_outputs(request):
-    """The MIDI out / HDMI audio switches (and the MIDI port), kept in the DB."""
+    """The MIDI out / HDMI audio switches, the MIDI port, and the sheet style, kept in the DB."""
     refused = _local_only(request)
     if refused:
         return refused
@@ -228,7 +265,8 @@ def chime_player_outputs(request):
     try:
         outs = chime_player.set_outputs(midi_out=flag("midi_out"),
                                         hdmi_audio=flag("hdmi_audio"),
-                                        midi_port=body.get("midi_port"))
+                                        midi_port=body.get("midi_port"),
+                                        sheet_style=body.get("sheet_style"))
     except chime_player.PlayerError as e:
         return JsonResponse({"ok": False, "error": str(e)}, status=HTTP_BAD_REQUEST)
     return JsonResponse({"ok": True, "outputs": outs})

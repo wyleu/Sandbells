@@ -13,7 +13,10 @@ image_id (the sheet's <img>) and full ("1" in the full-screen view).
      data-page-url="{% if full %}{{ player.full_url }}{% else %}{{ player.page_url }}{% endif %}"
      data-page-placeholder="{{ player.page_placeholder }}"
      data-tempo-default="{{ player.tempo_default }}"
-     data-state-poll-ms="{{ player.state_poll_ms }}" data-dot-tick-ms="{{ player.dot_tick_ms }}">
+     data-state-poll-ms="{{ player.state_poll_ms }}" data-dot-tick-ms="{{ player.dot_tick_ms }}"
+     data-image-url-template="{{ player.image_url_template }}"
+     data-sheet-style="{{ player.outputs.sheet_style }}"
+     data-style-note="{{ player.style_note }}">
   {% csrf_token %}
   <div class="chime-row">
     <button type="button" id="chime-play" class="pagebtn">&#9654; Play</button>
@@ -31,6 +34,16 @@ image_id (the sheet's <img>) and full ("1" in the full-screen view).
     <button type="button" id="chime-hdmi" class="chime-toggle" aria-pressed="{{ player.outputs.hdmi_audio|yesno:'true,false' }}"
             title="Bell samples on HDMI audio on the next Play">HDMI audio <b>{{ player.outputs.hdmi_audio|yesno:'on,off' }}</b></button>
   </div>
+  <div class="chime-row chime-styles" role="radiogroup" aria-label="Sheet style">
+    {% for s in player.sheet_styles %}
+    <button type="button" class="chime-style" data-style="{{ s.id }}"
+            aria-pressed="{% if player.outputs.sheet_style == s.id %}true{% else %}false{% endif %}"
+            {% if not s.available %}disabled title="{{ player.style_note }}"{% endif %}>{{ s.label }}</button>
+    {% endfor %}
+  </div>
+  {% if player.style_note %}
+  <span class="chime-style-note">{{ player.style_note }}</span>
+  {% endif %}
   <div class="chime-row">
     <select id="chime-port" title="MIDI out port (aplaymidi -l, the Pico left out)">
       <option value="{{ player.outputs.midi_port }}" selected>{% if player.outputs.midi_port %}{{ player.outputs.midi_port }}{% else %}port: automatic{% endif %}</option>

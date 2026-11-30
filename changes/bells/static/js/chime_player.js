@@ -45,8 +45,28 @@ var ChimePlayerHelpers = (function () {
     return lo - 1;
   }
 
+  // template from the page: .../__PAGE__/image.png?style=__STYLE__&v=HASH-__STYLE__
+  function imageUrl(template, page, style) {
+    return String(template || "").split("__PAGE__").join(String(page))
+      .split("__STYLE__").join(style);
+  }
+
+  // wanted if this tune has it, otherwise fallback (coloured), else the first one.
+  function pickedStyle(wanted, available, fallback) {
+    var i;
+    if (wanted) {
+      for (i = 0; i < available.length; i += 1) {
+        if (available[i] === wanted) { return wanted; }
+      }
+    }
+    for (i = 0; i < available.length; i += 1) {
+      if (available[i] === fallback) { return fallback; }
+    }
+    return available.length ? available[0] : fallback;
+  }
+
   return { PORT_AUTO: PORT_AUTO, playingTo: playingTo, portChoices: portChoices,
-           eventAt: eventAt };
+           eventAt: eventAt, imageUrl: imageUrl, pickedStyle: pickedStyle };
 })();
 if (typeof module !== "undefined" && module.exports) { module.exports = ChimePlayerHelpers; }
 
@@ -74,8 +94,13 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
   var outputs = {
     midi_out: midiBtn.getAttribute("aria-pressed") === "true",
     hdmi_audio: hdmiBtn.getAttribute("aria-pressed") === "true",
-    midi_port: portSel.value
+    midi_port: portSel.value,
+    sheet_style: box.getAttribute("data-sheet-style") || ""
   };
+  var styleBtns = box.querySelectorAll(".chime-style");
+  var styleNote = document.getElementById("chime-style-note") || box.querySelector(".chime-style-note");
+  var imageTemplate = box.getAttribute("data-image-url-template") || "";
+  var styleFallback = "coloured";
   var pollMs = parseInt(box.getAttribute("data-state-poll-ms"), 10);
   var tickMs = parseInt(box.getAttribute("data-dot-tick-ms"), 10);
   var tempoKey = "chimeTempo:" + slug;
@@ -114,6 +139,33 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
     portSel.disabled = !outputs.midi_out;
   }
 
+  function availableStyles() {
+    var out = [], i;
+    for (i = 0; i < styleBtns.length; i += 1) {
+      if (!styleBtns[i].disabled) { out.push(styleBtns[i].getAttribute("data-style")); }
+    }
+    return out;
+  }
+
+  function showStyles() {
+    var current = H.pickedStyle(outputs.sheet_style, availableStyles(), styleFallback), i, btn;
+    for (i = 0; i < styleBtns.length; i += 1) {
+      btn = styleBtns[i];
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-style") === current ? "true" : "false");
+    }
+  }
+
+  var shownStyle = null;   // last style put on the <img>; compared, not the src string
+
+  function swapImage() {
+    var style = H.pickedStyle(outputs.sheet_style, availableStyles(), styleFallback);
+    if (!img || !imageTemplate) { return; }
+    if (style === shownStyle) { return; }
+    shownStyle = style;
+    img.onload = function () { tick(); };
+    img.setAttribute("src", H.imageUrl(imageTemplate, page, style));
+  }
+
   function addOption(value, text) {
     var o = document.createElement("option");
     o.value = value;
@@ -133,7 +185,7 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
     fetch(box.getAttribute("data-ports-url"), { credentials: "same-origin" })
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        if (j.outputs) { outputs = j.outputs; showOutputs(); }
+        if (j.outputs) { outputs = j.outputs; showOutputs(); showStyles(); }
         showPorts(j.ports || []);
         if (j.error) { portSel.title = j.error; }
       })
@@ -145,11 +197,16 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
   }
 
   function setOutputs(change) {
+    var styleOnly = Object.prototype.hasOwnProperty.call(change, "sheet_style")
+      && change.midi_out === undefined && change.hdmi_audio === undefined
+      && change.midi_port === undefined;
     post(box.getAttribute("data-outputs-url"), change)
       .then(function (j) {
         if (!j.ok) { statusEl.textContent = j.error || "could not change the outputs"; return; }
         outputs = j.outputs;
         showOutputs();
+        showStyles();
+        if (styleOnly) { swapImage(); return; }
         var sec = writtenNow();
         if (mineAndPlaying() && sec !== null) { play(Math.max(0, sec)); }   // live
       })
@@ -216,7 +273,14 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
       .then(function (r) { return r.json(); })
       .then(function (j) {
         state = j;
-        if (j.outputs) { outputs.midi_out = j.outputs.midi_out; outputs.hdmi_audio = j.outputs.hdmi_audio; showOutputs(); }
+        if (j.outputs) {
+          outputs.midi_out = j.outputs.midi_out;
+          outputs.hdmi_audio = j.outputs.hdmi_audio;
+          if (j.outputs.sheet_style) { outputs.sheet_style = j.outputs.sheet_style; }
+          showOutputs();
+          showStyles();
+          swapImage();
+        }
         clockOffset = j.now - (asked + Date.now()) / 2 / MS_PER_S;
         showState();
       })
@@ -242,6 +306,15 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
   midiBtn.addEventListener("click", function () { setOutputs({ midi_out: !outputs.midi_out }); });
   hdmiBtn.addEventListener("click", function () { setOutputs({ hdmi_audio: !outputs.hdmi_audio }); });
   portSel.addEventListener("change", function () { setOutputs({ midi_port: portSel.value }); });
+  (function () {
+    var i;
+    for (i = 0; i < styleBtns.length; i += 1) {
+      styleBtns[i].addEventListener("click", function () {
+        if (this.disabled) { return; }
+        setOutputs({ sheet_style: this.getAttribute("data-style") });
+      });
+    }
+  }());
   tempo.addEventListener("input", showTempo);
   tempo.addEventListener("change", function () {
     var sec = writtenNow();
@@ -256,6 +329,8 @@ if (typeof module !== "undefined" && module.exports) { module.exports = ChimePla
   } catch (e) { /* ignore */ }
   showTempo();
   showOutputs();
+  showStyles();
+  shownStyle = H.pickedStyle(outputs.sheet_style, availableStyles(), styleFallback);
   loadPorts();
 
   var notemapUrl = box.getAttribute("data-notemap-url");

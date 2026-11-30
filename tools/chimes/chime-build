@@ -3,15 +3,26 @@
 
     chime-build TUNE.ly [-o OUTDIR] [--title T] [--slug S] [--allow] [--pages-ok] [--overlay]
 
-Runs LilyPond on the tune (its file is not edited: chime-notemap.ily is
-loaded with -dinclude-settings), renders the PDF pages to PNGs 1080 px tall
+Runs LilyPond on the tune (its file is not edited: chime-notemap.ily and
+chime-sheet-style.ily are loaded with -dinclude-settings), renders the PDF
+pages to PNGs 1080 px tall
 with pdftoppm (the same as Sandbells does), reads the MIDI, and writes
 
-    OUTDIR/<slug>/            tune.json, score.pdf, tune.midi, notemap.json,
+    OUTDIR/<slug>/            tune.json, score.pdf, score-black.pdf,
+                              score-numbers.pdf, tune.midi, notemap.json,
                               source.ly and the files it \\includes
                               (e.g. bell-colours.ily),
-                              pages/page-001.png ...  (overlay/ with --overlay)
+                              pages/page-001.png (coloured),
+                              pages/black/page-001.png,
+                              pages/numbers/page-001.png
+                              (overlay/ with --overlay, coloured only)
     OUTDIR/<slug>.chime.zip   the same, for  manage.py chime_load <zip>
+
+The .ly is engraved three times (coloured, black notes, numbers only) so
+the Chimes page can switch the sheet.  One note map is taken from the
+coloured run; the black run's note-head table must match it or nothing
+is written.  The numbers run hides the note graphics (transparent, so
+the layout does not move) and is not used for the map.
 
 Every note is checked against the 8 Sandbach bells (F4 down to F3, the tower
 range, same MIDI as sandswing).  Any
@@ -59,10 +70,12 @@ sys.path.insert(0, str(REPO / "changes" / "bells"))
 import chime_marker                              # noqa: E402
 import chime_midi                                # noqa: E402
 import chime_notemap                             # noqa: E402
+import chime_styles                              # noqa: E402
 
 NOTEMAP_ILY = HERE / "chime-notemap.ily"
+STYLE_ILY = HERE / "chime-sheet-style.ily"
 BUNDLE_FORMAT = "sandbells-chime-bundle"
-BUNDLE_VERSION = 1
+BUNDLE_VERSION = chime_styles.BUNDLE_VERSION_STYLES
 BUNDLE_SUFFIX = ".chime.zip"
 PAGE_HEIGHT_PX = 1080                            # bells/chimes.py PAGE_HEIGHT_PX
 PAGE_FILE_TEMPLATE = "page-{number:03d}.png"     # bells/chimes.py PAGE_FILE_TEMPLATE
@@ -144,13 +157,25 @@ def png_size(path):
     return struct.unpack(">II", head[PNG_IHDR_SIZE_AT:PNG_IHDR_SIZE_AT + 8])
 
 
-def run_lilypond(lilypond, ly, work):
+def settings_ily_text():
+    """include-settings file: the notemap hook and the sheet-style engraver."""
+    return '\\include "%s"\n\\include "%s"\n' % (
+        NOTEMAP_ILY.as_posix(), STYLE_ILY.as_posix())
+
+
+def run_lilypond(lilypond, ly, work, style=chime_styles.SHEET_STYLE_COLOURED):
+    """Engrave the tune in one sheet style.  work is that style's folder."""
+    style = chime_styles.normalise_style(style, chime_styles.SHEET_STYLE_COLOURED)
+    work.mkdir(parents=True, exist_ok=True)
+    settings = work / "chime-settings.ily"
+    settings.write_text(settings_ily_text())
     out = work / ly.stem
     env = dict(os.environ, CHIME_NOTEMAP_OUT=str(work / "notemap.tsv"))
-    cmd = [lilypond, "-dinclude-settings=%s" % NOTEMAP_ILY,
+    env[chime_styles.STYLE_ENV] = style
+    cmd = [lilypond, "-dinclude-settings=%s" % settings,
            "-I", str(HERE), "-I", str(ly.parent),
            "-o", str(out), str(ly)]
-    print("running: " + " ".join(cmd))
+    print("running: %s (%s)" % (" ".join(cmd), style))
     try:
         done = subprocess.run(cmd, cwd=ly.parent, env=env, capture_output=True,
                               text=True, timeout=LILYPOND_TIMEOUT_S)
@@ -160,13 +185,11 @@ def run_lilypond(lilypond, ly, work):
         fail("lilypond took longer than %d s" % LILYPOND_TIMEOUT_S)
     if done.returncode != 0:
         sys.stderr.write(done.stderr[-4000:])
-        fail("lilypond failed on %s" % ly.name)
+        fail("lilypond failed on %s (%s)" % (ly.name, style))
     pdfs = sorted(work.glob("*.pdf"))
     if not pdfs:
-        fail("lilypond made no PDF (no \\layout score?)")
+        fail("lilypond made no PDF for the %s sheet (no \\layout score?)" % style)
     tsv = work / "notemap.tsv"
-    if not tsv.is_file():
-        fail("no note heads were recorded (chime-notemap.ily not loaded?)")
     midis = sorted(work.glob("*.mid")) + sorted(work.glob("*.midi"))
     return pdfs[0], tsv, (midis[0] if midis else None), done.stderr
 
@@ -270,7 +293,30 @@ def main(argv=None):
 
     with tempfile.TemporaryDirectory(prefix="chime-build-") as tmp:
         work = Path(tmp)
-        pdf, tsv, midi_path, log = run_lilypond(args.lilypond, ly, work)
+        engraved = {}
+        for style in chime_styles.SHEET_STYLES:
+            engraved[style] = run_lilypond(args.lilypond, ly, work / style, style)
+        pdf, tsv, midi_path, log = engraved[chime_styles.SHEET_STYLE_COLOURED]
+        if not tsv.is_file():
+            fail("no note heads were recorded for the coloured sheet "
+                 "(chime-notemap.ily not loaded?)")
+        black_tsv = engraved[chime_styles.SHEET_STYLE_BLACK][1]
+        if not black_tsv.is_file():
+            fail("the black sheet wrote no note-head table; the dot would not match")
+        if not chime_styles.tsvs_identical(tsv.read_text(), black_tsv.read_text()):
+            a, b = tsv.read_text().splitlines(), black_tsv.read_text().splitlines()
+            for i, (x, y) in enumerate(zip(a, b), start=1):
+                if x != y:
+                    print("first differing note-head line %d:\n  coloured: %s\n  black:    %s" % (i, x, y))
+                    break
+            else:
+                print("note-head tables differ in length (%d vs %d lines)" % (len(a), len(b)))
+            fail("the black sheet's note positions do not match the coloured sheet; "
+                 "nothing written (the dancing dot would land in the wrong place)")
+        numbers_tsv = engraved[chime_styles.SHEET_STYLE_NUMBERS][1]
+        if numbers_tsv.is_file():
+            print("note: the numbers-only run also wrote a note-head table "
+                  "(transparent heads are normally skipped); the coloured table is used")
         heads = chime_notemap.parse_heads(tsv.read_text())
         if not heads:
             fail("no note heads found in %s" % ly.name)
@@ -285,8 +331,10 @@ def main(argv=None):
             midi_note = "made from the printed notes at %g bpm (no \\midi block)" % args.tempo
         mf = chime_midi.read_midi(midi_bytes)
 
-        pages_tmp = work / "pages"
-        pages = render_pages(pdf, pages_tmp)
+        style_pages = {}
+        for style, (style_pdf, _, _, _) in engraved.items():
+            style_pages[style] = render_pages(style_pdf, work / "pages" / style)
+        pages = style_pages[chime_styles.SHEET_STYLE_COLOURED]
         page_sizes = {str(n): list(png_size(p)) for n, p in enumerate(pages, start=1)}
         notemap = chime_notemap.build(heads, mf, title=title, page_sizes=page_sizes,
                                   repeats=repeats)
@@ -330,26 +378,40 @@ def main(argv=None):
         if bundle.exists():
             shutil.rmtree(bundle)
         (bundle / "pages").mkdir(parents=True)
-        for p in pages:
-            shutil.copy2(p, bundle / "pages" / p.name)
-        shutil.copy2(pdf, bundle / "score.pdf")
+        style_meta = {}
+        for style in chime_styles.SHEET_STYLES:
+            style_pdf, _, _, _ = engraved[style]
+            pdf_name = chime_styles.STYLE_PDF_NAME[style]
+            shutil.copy2(style_pdf, bundle / pdf_name)
+            rels = []
+            for pg in style_pages[style]:
+                rel = chime_styles.pages_relpath(style, pg.name)
+                dest = bundle / "pages" / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(pg, dest)
+                rels.append("pages/" + rel)
+            style_meta[style] = {"pdf": pdf_name, "pages": rels}
         (bundle / "tune.midi").write_bytes(midi_bytes)
         (bundle / "notemap.json").write_text(json.dumps(notemap, indent=1))
         shutil.copyfile(ly, bundle / BUNDLE_LY)
         for name, path in includes:
             shutil.copyfile(path, bundle / name)
+        # v1 keys (pdf, pages) stay the coloured files, so an older chime_load still works
         meta = {"format": BUNDLE_FORMAT, "version": BUNDLE_VERSION, "title": title,
-                "slug": slug, "source": ly.name, "pdf": "score.pdf", "midi": "tune.midi",
+                "slug": slug, "source": ly.name, "pdf": chime_styles.STYLE_PDF_NAME[
+                    chime_styles.SHEET_STYLE_COLOURED],
+                "midi": "tune.midi",
                 "notemap": "notemap.json",
                 "ly": BUNDLE_LY, "ly_sha256": file_sha256(bundle / BUNDLE_LY),
                 "ly_includes": [name for name, _ in includes],
-                "pages": ["pages/" + p.name for p in pages],
+                "pages": style_meta[chime_styles.SHEET_STYLE_COLOURED]["pages"],
+                chime_styles.BUNDLE_STYLES_KEY: style_meta,
                 "out_of_set": len(problems), "midi_origin": midi_note,
                 **chime_marker.marker_json(marker),
                 "lilypond": (log.splitlines() or [""])[0]}
         (bundle / "tune.json").write_text(json.dumps(meta, indent=1))
         if args.overlay:
-            for f in draw_overlays([bundle / "pages" / p.name for p in pages], heads,
+            for f in draw_overlays([bundle / "pages" / pg.name for pg in pages], heads,
                                    notemap, bundle / "overlay"):
                 print("overlay: %s" % f)
 

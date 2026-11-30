@@ -25,6 +25,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from bells import chime_driver, chime_midi, chime_notemap, chime_player
+from bells import chime_styles
 from bells import chimes as chime_files
 from bells.admin import ChimeTuneForm
 from bells.management.commands.chime_load import SAMPLE_FILE
@@ -637,14 +638,17 @@ class ChimePlayerTests(ChimesRootMixin, FakeFluidsynthMixin, TestCase):
             self.assertTrue(cfg["midi_out"])
             self.assertFalse(cfg["hdmi_audio"])
             self.assertEqual(cfg["midi_port"], "")
+            self.assertEqual(cfg["sheet_style"], "numbers")
             self.assertIn("Pico", cfg["midi_exclude"])
             self.assertEqual(chime_player.SOUNDFONT_SANDBACH_8.name, "sandbach_bells_8.sf2")
 
     def test_settings_block_and_django_settings(self):
         self.js.update(midi_out=False, hdmi_audio=True, hdmi_device="plughw:CARD=b1",
-                       midi_port="roland", midi_exclude=["SC-8820"])
+                       midi_port="roland", midi_exclude=["SC-8820"],
+                       sheet_style="black")
         cfg = chime_player.player_config()
         self.assertEqual((cfg["midi_out"], cfg["hdmi_audio"]), (False, True))
+        self.assertEqual(cfg["sheet_style"], "black")
         self.assertEqual(cfg["audio_device"], "plughw:CARD=b1")
         self.assertEqual(cfg["midi_port"], "roland")
         self.assertIn("SC-8820", cfg["midi_exclude"])
@@ -659,15 +663,18 @@ class ChimePlayerTests(ChimesRootMixin, FakeFluidsynthMixin, TestCase):
         from bells.models import ChimeOutputs
         self.js.update(midi_out=False, hdmi_audio=True)
         self.assertEqual(chime_player.outputs().as_dict(),
-                         {"midi_out": False, "midi_port": "", "hdmi_audio": True})
+                         {"midi_out": False, "midi_port": "", "hdmi_audio": True,
+                          "sheet_style": "numbers"})
         self.js.update(midi_out=True, hdmi_audio=False)            # only first values
         self.assertFalse(chime_player.outputs().midi_out)
         chime_player.set_outputs(midi_out=True)
         self.assertEqual(ChimeOutputs.objects.get().as_dict(),
-                         {"midi_out": True, "midi_port": "", "hdmi_audio": True})
+                         {"midi_out": True, "midi_port": "", "hdmi_audio": True,
+                          "sheet_style": "numbers"})
         chime_player.set_outputs(midi_port=PORT_ROLAND, hdmi_audio=False)
         self.assertEqual(chime_player.outputs().as_dict(),
-                         {"midi_out": True, "midi_port": PORT_ROLAND, "hdmi_audio": False})
+                         {"midi_out": True, "midi_port": PORT_ROLAND, "hdmi_audio": False,
+                          "sheet_style": "numbers"})
         for pico in ("Pico 2 W", PORT_PICO):
             with self.assertRaisesRegex(chime_player.PlayerError, "Pico"):
                 chime_player.set_outputs(midi_port=pico)
@@ -1163,7 +1170,8 @@ class ChimePlayerViewTests(ChimesRootMixin, TestCase):
         self.assertEqual(self.client.get(reverse("chime_player_outputs")).status_code, 405)
         r = self.post("chime_player_outputs", {"midi_out": False, "hdmi_audio": True})
         self.assertEqual(r.json()["outputs"],
-                         {"midi_out": False, "midi_port": "", "hdmi_audio": True})
+                         {"midi_out": False, "midi_port": "", "hdmi_audio": True,
+                          "sheet_style": "numbers"})
         self.assertEqual(ChimeOutputs.objects.get().as_dict(), r.json()["outputs"])
         r = self.client.get(reverse("chime_tune", args=[self.tune.slug]))   # a reload
         self.assertContains(r, 'id="chime-hdmi" class="chime-toggle" aria-pressed="true"')
@@ -1192,3 +1200,116 @@ class ChimePlayerViewTests(ChimesRootMixin, TestCase):
         self.assertIn("midi_port", form.errors)
         form = ChimeOutputsForm(data={"midi_out": "on", "midi_port": PORT_ROLAND})
         self.assertTrue(form.is_valid(), form.errors)
+
+
+
+def add_style_pdfs(folder: Path):
+    """Turn a v1 make_bundle folder into a v2 bundle (same PDF for each style)."""
+    import shutil
+    shutil.copy(folder / "score.pdf", folder / "score-black.pdf")
+    shutil.copy(folder / "score.pdf", folder / "score-numbers.pdf")
+    meta = json.loads((folder / "tune.json").read_text())
+    meta["version"] = 2
+    meta["styles"] = {
+        "coloured": {"pdf": "score.pdf", "pages": ["pages/page-001.png"]},
+        "black": {"pdf": "score-black.pdf", "pages": ["pages/black/page-001.png"]},
+        "numbers": {"pdf": "score-numbers.pdf", "pages": ["pages/numbers/page-001.png"]},
+    }
+    (folder / "tune.json").write_text(json.dumps(meta))
+    return folder
+
+
+class ChimeStyleHelperTests(unittest.TestCase):
+    def test_names_and_fallback(self):
+        self.assertEqual(chime_styles.normalise_style("black"), "black")
+        self.assertEqual(chime_styles.normalise_style("nope"), "coloured")
+        self.assertEqual(chime_styles.normalise_style(""), "coloured")
+        self.assertEqual(chime_styles.pages_relpath("coloured", "page-001.png"),
+                         "page-001.png")
+        self.assertEqual(chime_styles.pages_relpath("black", "page-001.png"),
+                         "black/page-001.png")
+        self.assertTrue(chime_styles.tsvs_identical("a\r\nb\n", "a\nb\n"))
+        self.assertFalse(chime_styles.tsvs_identical("a\n", "b\n"))
+
+
+@needs_poppler
+class ChimeSheetStyleTests(ChimesRootMixin, TestCase):
+    """v1 bundles keep one sheet; v2 bundles load all three and the screen can switch."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="chime-style-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.csrf_client = Client(enforce_csrf_checks=True, REMOTE_ADDR=LOCAL)
+
+    def token(self):
+        # any chimes page sets the cookie
+        r = self.csrf_client.get(reverse("chimes"))
+        return r.cookies["csrftoken"].value
+
+    def post_outputs(self, body):
+        return self.csrf_client.post(
+            reverse("chime_player_outputs"), json.dumps(body),
+            content_type="application/json", REMOTE_ADDR=LOCAL,
+            HTTP_X_CSRFTOKEN=self.token())
+
+    def test_v1_bundle_has_only_the_coloured_sheet(self):
+        call_command("chime_load", str(make_bundle(self.tmp / "v1")), stdout=io.StringIO())
+        t = ChimeTune.objects.get()
+        self.assertEqual(t.available_styles(), ["coloured"])
+        self.assertFalse(t.source_black)
+        self.assertFalse(t.source_numbers)
+        self.assertEqual(t.pages.count(), 1)
+        self.assertEqual(t.pages.get().style, "coloured")
+        r = self.client.get(reverse("chime_tune", args=[t.slug]))
+        self.assertContains(r, "Coloured notes")
+        self.assertContains(r, "Black notes")
+        self.assertContains(r, "Numbers only")
+        self.assertContains(r, chime_styles.V1_MISSING_STYLES_NOTE)
+        self.assertContains(r, "disabled")
+        self.assertContains(r, "style=coloured")
+        # missing styles fall back to the coloured PNG
+        img = self.client.get(reverse("chime_image", args=[t.slug, 1]), {"style": "numbers"})
+        self.assertEqual(img.status_code, 200)
+        self.assertEqual(img["Content-Type"], "image/png")
+
+    def test_v2_bundle_loads_three_styles_and_keeps_the_pdfs(self):
+        folder = add_style_pdfs(make_bundle(self.tmp / "v2", title="Styled", slug="styled"))
+        out = io.StringIO()
+        call_command("chime_load", str(folder), stdout=out)
+        t = ChimeTune.objects.get()
+        self.assertEqual(t.available_styles(), ["coloured", "black", "numbers"])
+        self.assertTrue(t.source_black)
+        self.assertTrue(t.source_numbers)
+        self.assertEqual(t.pages.count(), 3)
+        self.assertEqual(t.page_count, 1)
+        self.assertIn("styles: coloured, black, numbers", out.getvalue())
+        self.assertNotIn(chime_styles.V1_MISSING_STYLES_NOTE, out.getvalue())
+        # re-render from the stored PDFs still has all three
+        t.render_pages(force=True)
+        t.refresh_from_db()
+        self.assertEqual(t.available_styles(), ["coloured", "black", "numbers"])
+        self.assertEqual(t.pages.count(), 3)
+        for style in chime_styles.SHEET_STYLES:
+            page = t.page_for(1, style)
+            self.assertEqual(page.style, style)
+            r = self.client.get(reverse("chime_image", args=[t.slug, 1]), {"style": style})
+            self.assertEqual(r.status_code, 200, style)
+            self.assertEqual(b"".join(r.streaming_content)[:4], b"\x89PNG")
+
+    def test_the_screen_switches_style_without_a_new_page(self):
+        call_command("chime_load",
+                     str(add_style_pdfs(make_bundle(self.tmp / "v2", title="Swap", slug="swap"))),
+                     stdout=io.StringIO())
+        t = ChimeTune.objects.get()
+        r = self.post_outputs({"sheet_style": "black"})
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(r.json()["outputs"]["sheet_style"], "black")
+        page = self.client.get(reverse("chime_tune", args=[t.slug]))
+        self.assertContains(page, "style=black")
+        self.assertNotContains(page, chime_styles.V1_MISSING_STYLES_NOTE)
+        self.assertContains(page, 'data-style="black"')
+        self.assertContains(page, 'aria-pressed="true"')
+        bad = self.post_outputs({"sheet_style": "rainbow"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(chime_player.outputs().sheet_style, "black")

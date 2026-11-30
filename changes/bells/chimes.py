@@ -23,6 +23,8 @@ from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.utils.deconstruct import deconstructible
 
+from . import chime_styles
+
 
 # ---------------------------------------------------------------------------
 # Constants (no magic numbers at the call sites)
@@ -52,6 +54,20 @@ MIDI_EXTENSIONS = (".mid", ".midi")
 NOTEMAP_EXTENSIONS = (".json",)
 PAGE_IMAGE_FORMAT = "png"
 PAGE_FILE_TEMPLATE = "page-{number:03d}.png"
+
+SHEET_STYLES = chime_styles.SHEET_STYLES
+SHEET_STYLE_COLOURED = chime_styles.SHEET_STYLE_COLOURED
+SHEET_STYLE_BLACK = chime_styles.SHEET_STYLE_BLACK
+SHEET_STYLE_NUMBERS = chime_styles.SHEET_STYLE_NUMBERS
+SHEET_STYLE_DEFAULT = chime_styles.SHEET_STYLE_DEFAULT
+SHEET_STYLE_FALLBACK = chime_styles.SHEET_STYLE_FALLBACK
+SHEET_STYLE_LABELS = chime_styles.SHEET_STYLE_LABELS
+SHEET_STYLE_MAX = 16                             # room for coloured / black / numbers
+V1_MISSING_STYLES_NOTE = chime_styles.V1_MISSING_STYLES_NOTE
+STYLE_SOURCE_FIELD = chime_styles.STYLE_SOURCE_FIELD
+STYLE_PDF_NAME = chime_styles.STYLE_PDF_NAME
+STYLE_PAGES_SUBDIR = chime_styles.STYLE_PAGES_SUBDIR
+
 
 PDF_EXTENSIONS = (".pdf",)
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
@@ -157,6 +173,18 @@ def _page_number(path: Path) -> int:
     count's width).  The trailing number is the page."""
     m = re.search(r"-(\d+)\.%s$" % PAGE_IMAGE_FORMAT, path.name)
     return int(m.group(1)) if m else 0
+
+
+
+def style_pages_dir(pages_dir: Path, style: str) -> Path:
+    """Folder holding page-NNN.png for one sheet style."""
+    style = chime_styles.normalise_style(style)
+    sub = STYLE_PAGES_SUBDIR[style]
+    return pages_dir / sub if sub else pages_dir
+
+
+def style_page_path(pages_dir: Path, style: str, number: int) -> Path:
+    return style_pages_dir(pages_dir, style) / PAGE_FILE_TEMPLATE.format(number=number)
 
 
 def render_pdf(source: Path, out_dir: Path, height: int = PAGE_HEIGHT_PX) -> list[Path]:
