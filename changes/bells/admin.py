@@ -52,12 +52,13 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
+from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from . import chimes as chime_files
-from . import chime_catalogue, chime_marker, chime_midi, chime_notemap
+from . import chime_catalogue, chime_marker, chime_midi, chime_notemap, chime_rebuild
 from .models import (
     ChimeTune, ChimePage, ChimeOutputs, ChimeLyVersion, CHIME_LY_TIME_FORMAT,
     ChimeBook, ChimeSong, ChimeSheetImage,
@@ -146,9 +147,22 @@ def rerender_chimes(modeladmin, request, queryset):
             modeladmin.message_user(request, "%s: %s" % (tune, e), messages.ERROR)
 
 
+@admin.action(description="Rebuild selected tunes")
+def rebuild_selected_chimes(modeladmin, request, queryset):
+    """Start a background rebuild of the ticked tunes (does not wait for LilyPond)."""
+    slugs = [s for s in queryset.values_list("slug", flat=True) if s]
+    if not slugs:
+        modeladmin.message_user(request, "No tunes were selected.", messages.WARNING)
+        return
+    started, msg = chime_rebuild.start_job(slugs)
+    modeladmin.message_user(
+        request, msg, messages.SUCCESS if started else messages.ERROR)
+    return HttpResponseRedirect(reverse("admin:bells_chimetune_rebuild_status"))
+
+
 class ChimeTuneAdmin(admin.ModelAdmin):
     form = ChimeTuneForm
-    actions = [rerender_chimes]
+    actions = [rerender_chimes, rebuild_selected_chimes]
     inlines = [ChimePageInline]
     list_display = ["title", "song_version", "order", "enable", "page_count", "on_the_bells",
                     "rendered", "render_error"]
@@ -160,7 +174,12 @@ class ChimeTuneAdmin(admin.ModelAdmin):
                        "earlier_versions")
 
     REBUILD_WORDS = ("The sheet pictures, MIDI and note map were made from a different .ly. "
-                     "Rebuild the bundle on raspberrypi from this .ly and load it again.")
+                     "Use Rebuild this tune (or Rebuild all tunes on the tunes list) to remake "
+                     "them on this Pi from the current .ly.  If LilyPond is not installed here, "
+                     "run install-steps/22-lilypond.sh, or rebuild on raspberrypi and load the "
+                     "bundle again.")
+    change_list_template = "admin/bells/chimetune/change_list.html"
+    change_form_template = "admin/bells/chimetune/change_form.html"
 
     @admin.display(description="8 bells", boolean=True)
     def on_the_bells(self, tune):
@@ -228,13 +247,88 @@ class ChimeTuneAdmin(admin.ModelAdmin):
         return format_html(
             '<table><tr><th>Saved</th><th>sha256</th><th>Made by</th><th>Why kept</th>'
             '<th></th><th></th></tr>{}</table><small>Reverting keeps the current .ly here '
-            'too.  It does not remake the pictures or MIDI: rebuild on raspberrypi and '
-            'load again.</small>', rows)
+            'too.  It does not remake the pictures or MIDI: use Rebuild this tune '
+            'on this page (or Rebuild all tunes on the tunes list).</small>', rows)
 
     def get_urls(self):
-        return [path("<int:tune_pk>/ly-revert/<int:version_pk>/",
-                     self.admin_site.admin_view(self.ly_revert_view),
-                     name="bells_chimetune_ly_revert")] + super().get_urls()
+        return [
+            path("rebuild-all/",
+                 self.admin_site.admin_view(self.rebuild_all_view),
+                 name="bells_chimetune_rebuild_all"),
+            path("rebuild-status/",
+                 self.admin_site.admin_view(self.rebuild_status_view),
+                 name="bells_chimetune_rebuild_status"),
+            path("<int:tune_pk>/rebuild/",
+                 self.admin_site.admin_view(self.rebuild_one_view),
+                 name="bells_chimetune_rebuild_one"),
+            path("<int:tune_pk>/ly-revert/<int:version_pk>/",
+                 self.admin_site.admin_view(self.ly_revert_view),
+                 name="bells_chimetune_ly_revert"),
+        ] + super().get_urls()
+
+    def _rebuild_context(self, tune=None):
+        ready, msg = chime_rebuild.rebuild_ready()
+        ctx = {
+            "rebuild_ready": ready,
+            "rebuild_ready_message": msg,
+            "rebuild_running": chime_rebuild.job_is_running(),
+            "rebuild_all_url": reverse("admin:bells_chimetune_rebuild_all"),
+            "rebuild_status_url": reverse("admin:bells_chimetune_rebuild_status"),
+        }
+        if tune is not None:
+            ctx["rebuild_this_url"] = reverse(
+                "admin:bells_chimetune_rebuild_one", args=[tune.pk])
+        return ctx
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = dict(extra_context or {})
+        extra_context.update(self._rebuild_context())
+        return super().changelist_view(request, extra_context)
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = dict(extra_context or {})
+        tune = None
+        if object_id:
+            tune = ChimeTune.objects.filter(pk=object_id).first()
+        extra_context.update(self._rebuild_context(tune))
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def rebuild_all_view(self, request):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        started, msg = chime_rebuild.start_job(None)
+        self.message_user(request, msg, messages.SUCCESS if started else messages.ERROR)
+        return HttpResponseRedirect(reverse("admin:bells_chimetune_rebuild_status"))
+
+    def rebuild_one_view(self, request, tune_pk):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        tune = get_object_or_404(ChimeTune, pk=tune_pk)
+        if not self.has_change_permission(request, tune):
+            raise PermissionDenied
+        started, msg = chime_rebuild.start_job([tune.slug])
+        self.message_user(request, msg, messages.SUCCESS if started else messages.ERROR)
+        return HttpResponseRedirect(reverse("admin:bells_chimetune_rebuild_status"))
+
+    def rebuild_status_view(self, request):
+        if not self.has_view_permission(request) and not self.has_change_permission(request):
+            raise PermissionDenied
+        status = chime_rebuild.read_status()
+        ctx = {
+            **self.admin_site.each_context(request),
+            **self._rebuild_context(),
+            "title": "Rebuild status",
+            "opts": self.model._meta,
+            "status": status,
+            "running": chime_rebuild.job_is_running(status),
+            "finished": status.get("state") == chime_rebuild.STATE_FINISHED,
+            "log_tail": chime_rebuild.log_tail(),
+            "changelist_url": reverse("admin:bells_chimetune_changelist"),
+        }
+        return TemplateResponse(
+            request, "admin/bells/chimetune/rebuild_status.html", ctx)
 
     def ly_revert_view(self, request, tune_pk, version_pk):
         if request.method != "POST":

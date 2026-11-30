@@ -4,9 +4,10 @@ List a tune's earlier .ly versions (no VERSION), or make one of them the
 current .ly again (VERSION = the number in the list).  The .ly it replaces
 is kept as an earlier version too, so a revert can itself be undone.
 
-The sheet pictures, MIDI and note map are NOT remade: this Pi has no
-LilyPond.  Build the bundle again on the desk Pi (raspberrypi) from the
-.ly, with tools/chimes/chime-build, and load it with chime_load."""
+The sheet pictures, MIDI and note map are NOT remade by this command.
+On sandbells2, use Rebuild this tune in the Django admin (or
+manage.py chime_rebuild SLUG) once LilyPond 2.24 is installed.  Or build
+the bundle again on the desk Pi (raspberrypi) and load it with chime_load."""
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
@@ -14,8 +15,9 @@ from django.utils import timezone
 from bells import chime_marker
 from bells.models import ChimeLyVersion, ChimeTune, CHIME_LY_TIME_FORMAT
 
-REBUILD_NOTE = ("The pictures, MIDI and note map were not remade (no LilyPond here).  "
-                "Rebuild the bundle on raspberrypi from this .ly and load it again.")
+REBUILD_NOTE = ("The pictures, MIDI and note map were not remade.  "
+                "Use Rebuild this tune in the Django admin, or manage.py chime_rebuild, "
+                "or rebuild the bundle on raspberrypi and load it again.")
 
 
 class Command(BaseCommand):

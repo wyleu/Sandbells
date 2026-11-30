@@ -411,7 +411,7 @@ class ChimeTune(models.Model):
     def revert_ly(self, version: "ChimeLyVersion") -> bool:
         """Make an earlier version the current .ly again; the one it replaces
         is kept in the history first.  The pictures, MIDI and note map are not
-        remade here (no LilyPond on this Pi).  False if it already is current."""
+        remade here (use Rebuild this tune in the admin).  False if it already is current."""
         if version.tune_id != self.pk:
             raise ValueError("that version belongs to another tune")
         with version.file.open("rb") as f:

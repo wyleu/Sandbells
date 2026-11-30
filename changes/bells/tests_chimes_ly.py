@@ -410,7 +410,7 @@ class LyHistoryTests(LyHistoryTestsBase):
         self.assertEqual(self.client.get(revert).status_code, 405)      # POST only
         r = self.client.post(revert, follow=True)
         self.assertContains(r, "is the current .ly again")
-        self.assertContains(r, "Rebuild the bundle on raspberrypi")
+        self.assertContains(r, "Rebuild this tune")
         t.refresh_from_db()
         self.assertEqual(Path(t.ly.path).read_text(), FOREIGN)
         self.assertEqual(t.ly_versions.count(), 2)

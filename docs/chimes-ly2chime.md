@@ -10,7 +10,17 @@ landscape at staff size 48 on one page, tagline "Sandbells".  Then it runs
 
 Run it on the desk Pi (raspberrypi), from the Sandbells folder.  It needs
 LilyPond 2.24 and poppler-utils, like chime-build (`lilypond --version` says
-which LilyPond is there).  The sandbells kiosks do not have LilyPond.
+which LilyPond is there).
+
+On a kiosk such as sandbells2, the main way to remake the sheets is the
+Django admin: **Rebuild all tunes** (and Rebuild this tune on a tune's
+page) builds from each ChimeTune's stored .ly, keeps the short names, and
+runs in the background so gunicorn is not blocked.  That needs LilyPond
+2.24 and poppler-utils on the kiosk; install them with
+`bash ~/Code/Sandbells/install-steps/22-lilypond.sh true` (Raspberry Pi OS
+Bookworm or later; this step will not install Bullseye's LilyPond 2.22).
+`manage.py chime_rebuild --all` is the same job from the command line.
+The ly2chime-on-raspberrypi, copy, `chime_load` path remains a fallback.
 
     tools/chimes/ly2chime ~/tunes/little-donkey.ly --tempo 70
     tools/chimes/ly2chime TUNE.ly --check-only          # check only, write nothing
@@ -129,5 +139,7 @@ it can be undone.  The same from the command line:
     manage.py chime_ly_revert little-donkey 3        # put version 3 back
 
 Reverting changes only the .ly.  The pictures, MIDI and note map are not
-remade on the kiosk (it has no LilyPond); the tune page says so in red.
-Rebuild the bundle on raspberrypi from the .ly and load it again.
+remade until you rebuild; the tune page says so in red.  On sandbells2,
+use Rebuild this tune (or Rebuild all tunes on the tunes list) in the
+Django admin, once LilyPond 2.24 is installed.  Or rebuild the bundle on
+raspberrypi from the .ly and load it again.

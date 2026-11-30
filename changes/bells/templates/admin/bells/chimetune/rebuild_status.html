@@ -1,0 +1,67 @@
+{% extends "admin/base_site.html" %}
+
+{% block title %}Rebuild status{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+{% if running %}<meta http-equiv="refresh" content="5">{% endif %}
+<style>
+  .chime-rebuild-table { border-collapse: collapse; width: 100%; max-width: 56em; font-size: 1.05em; }
+  .chime-rebuild-table th, .chime-rebuild-table td { border: 1px solid #ccc; padding: 0.45em 0.7em; text-align: left; }
+  .chime-ok { color: #0a5; font-weight: bold; }
+  .chime-failed { color: #b00; font-weight: bold; }
+  .chime-running { color: #145; font-weight: bold; }
+  .chime-log { max-width: 56em; max-height: 24em; overflow: auto; background: #111; color: #eee;
+               padding: 0.8em 1em; font-size: 0.85em; white-space: pre-wrap; }
+</style>
+{% endblock %}
+
+{% block content %}
+<h1>Rebuild status</h1>
+<p>
+  <a href="{{ changelist_url }}">Back to tunes</a>
+  {% if rebuild_ready %}
+  &nbsp;|&nbsp;
+  <form method="post" action="{{ rebuild_all_url }}" style="display:inline;">
+    {% csrf_token %}
+    <button type="submit" style="font-size:1.15rem;padding:0.35em 0.9em;font-weight:bold;cursor:pointer;"
+            {% if running %}disabled{% endif %}>
+      Rebuild all tunes
+    </button>
+  </form>
+  {% else %}
+  <br><strong style="color:#8a0000;">{{ rebuild_ready_message }}</strong>
+  {% endif %}
+</p>
+
+<p style="font-size:1.1em;">
+  <strong>Status:</strong>
+  {% if running %}Running now (this page refreshes itself).{% elif finished %}Finished.{% else %}No rebuild has been started yet.{% endif %}
+  {% if status.message %} {{ status.message }}{% endif %}
+</p>
+{% if status.started_at %}<p>Started: {{ status.started_at }}{% if status.finished_at %} &nbsp; Finished: {{ status.finished_at }}{% endif %}</p>{% endif %}
+
+{% if status.tunes %}
+<table class="chime-rebuild-table">
+  <thead><tr><th>Tune</th><th>Short name</th><th>Result</th><th>Time</th><th>Notes</th></tr></thead>
+  <tbody>
+  {% for row in status.tunes %}
+    <tr>
+      <td>{{ row.title }}</td>
+      <td>{{ row.slug }}</td>
+      <td class="{% if row.status == 'ok' %}chime-ok{% elif row.status == 'failed' %}chime-failed{% elif row.status == 'running' %}chime-running{% endif %}">
+        {% if row.status == 'ok' %}OK{% elif row.status == 'failed' %}FAILED{% elif row.status == 'running' %}Building…{% elif row.status == 'pending' %}Waiting{% else %}{{ row.status }}{% endif %}
+      </td>
+      <td>{% if row.seconds != None %}{{ row.seconds }}s{% endif %}</td>
+      <td>{{ row.message }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if log_tail %}
+<h2>Log</h2>
+<pre class="chime-log">{{ log_tail }}</pre>
+{% endif %}
+{% endblock %}

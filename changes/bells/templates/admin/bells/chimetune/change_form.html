@@ -1,0 +1,20 @@
+{% extends "admin/change_form.html" %}
+
+{% block object-tools-items %}
+{% if rebuild_this_url %}
+<li>
+  {% if rebuild_ready %}
+  <form method="post" action="{{ rebuild_this_url }}" style="display:inline;">
+    {% csrf_token %}
+    <button type="submit" style="font-size:1.05rem;padding:0.3em 0.8em;font-weight:bold;cursor:pointer;">
+      Rebuild this tune
+    </button>
+  </form>
+  {% else %}
+  <span style="color:#8a0000;">{{ rebuild_ready_message }}</span>
+  {% endif %}
+  <a href="{{ rebuild_status_url }}" class="historylink">Rebuild status</a>
+</li>
+{% endif %}
+{{ block.super }}
+{% endblock %}
