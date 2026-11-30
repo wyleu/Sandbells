@@ -1366,6 +1366,63 @@ class ChimeRingingLayoutTests(unittest.TestCase):
         self.assertEqual(chime_ringing.bell_label((55,)), "7")
         self.assertEqual(chime_ringing.bell_label((63,)), "?")
 
+    def test_a_tune_written_an_octave_high_uses_the_same_fold_as_ly2chime(self):
+        # The Boar's Head master is written at F5..C5, with a few F4s already
+        # in the tower (the low note of a chord).  Exact MIDI lookup would
+        # print '?' for everything except those F4s (bell 1).  ly2chime's
+        # whole-tune fold of -12 maps F5->1, C5->4, and the low F4->8.
+        from fractions import Fraction
+        from bells.chime_notemap import Head, printed_chords
+        midis = [77, 76, 74, 72, 70, 69, 67, 65]   # F5..G4 plus F4
+        self.assertEqual(chime_ringing.tune_fold_shift(midis), -12)
+        self.assertEqual(chime_ringing.bell_label((77, 72, 65), shift=-12), "1/4/8")
+        self.assertEqual(chime_ringing.bell_label((77,), shift=-12), "1")
+        # Already in the tower range: no fold.
+        self.assertEqual(chime_ringing.tune_fold_shift([65, 64, 60, 53]), 0)
+        # Eb (God Rest placeholder) is not a bell, before or after the fold.
+        self.assertEqual(chime_ringing.bell_label((63,), shift=-12), "?")
+
+        def head(moment, bar, pos, midi, length):
+            return Head(page=1, fx=0.1, fy=0.1, fw=0.01, fh=0.01,
+                        moment=Fraction(moment), bar=bar,
+                        bar_pos=Fraction(pos), midi=midi, name="x",
+                        staff="bells", length=Fraction(length), tied=False)
+
+        heads = [
+            head("0", 1, "0", 72, "1/4"),
+            head("1/4", 1, "1/4", 77, "1/2"),
+            head("3/4", 1, "3/4", 76, "1/4"),
+            head("1", 2, "0", 77, "1/4"),
+            head("1", 2, "0", 65, "1/4"),
+            head("5/4", 2, "1/4", 70, "3/4"),
+        ]
+        bars = chime_ringing.bars_from_heads(heads, time_signature=(4, 4))
+        self.assertEqual(
+            [s.text for s in bars[0].syllables],
+            ["4", "1", chime_ringing.HOLD_MARK, "2"])
+        self.assertEqual(bars[1].syllables[0].text, "1/8")
+
+    def test_chords_are_stacked_and_a_bar_is_counted_in_beats(self):
+        from fractions import Fraction
+        from pathlib import Path
+        import tempfile
+        Bar = chime_ringing.Bar
+        Syllable = chime_ringing.Syllable
+        # Four 4-note chords in a 4/4 bar: one column each, not 16 "syllables".
+        bar = Bar(1, [Syllable("1/4/6/8", Fraction(1, 4), False) for _ in range(4)])
+        self.assertEqual(bar.width, 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "r.ly"
+            n = chime_ringing.write_lilypond(
+                "Stacked", [bar], Path(tmp) / "hook.ily", dest, (4, 4))
+            text = dest.read_text()
+        self.assertIn("center-column", text)
+        self.assertIn('"1" "4" "6" "8"', text)
+        self.assertNotIn('"1/4/6/8"', text)
+        self.assertIn("StaffSymbol.stencil", text)
+        self.assertIn("BarLine.bar-extent", text)
+        self.assertEqual(n, 4)
+
     def test_a_rest_is_a_short_dash_and_quavers_are_paired(self):
         from fractions import Fraction
         from bells.chime_notemap import Head, printed_chords

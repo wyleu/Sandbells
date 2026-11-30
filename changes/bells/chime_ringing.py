@@ -8,8 +8,12 @@ column: the bell number sits on the beat a note starts; a further held
 beat is a centred dot; a rest is a short dash for each beat.  Two
 quavers (or a dotted quaver and a semiquaver) share one beat under an
 arc.  Repeat bar marks and 1st/2nd-time brackets follow the staff
-score.  Chords use the plain 4/6/8 label already printed on the staff
-sheet.
+score.  Chords are stacked vertically (highest bell at the top), centred
+on the beat, so a 4-note chord takes the same beat width as a
+single number.  Bell numbers use the same whole-tune octave fold
+as ly2chime, so a master written an octave above the tower (F5
+for bell 1, and so on) still maps.  Bar lines run through the
+row of numbers.
 
 The dancing-dot map is taken from the visible numbers only (held-beat
 dots and rest dashes are not events), then checked against the coloured
@@ -24,9 +28,11 @@ from fractions import Fraction
 from pathlib import Path
 
 try:                                   # inside Django
+    from . import bell_map
     from . import chime_notemap
     from . import chime_styles
 except ImportError:                    # chime-build
+    import bell_map
     import chime_notemap
     import chime_styles
 
@@ -42,10 +48,15 @@ TITLE_FONT_SIZE = 7                    # LilyPond font-size steps (readable titl
 NUMBER_FONT_SIZE = 9                   # large serif numbers
 TIME_SIG_FONT_SIZE = 5                 # stacked 4/4 (etc.) at the start
 TITLE_GAP = 2                          # \markup \vspace after the title
-SYSTEM_BASIC_DISTANCE = 16
-SYSTEM_MINIMUM_DISTANCE = 15
+SYSTEM_BASIC_DISTANCE = 22
+SYSTEM_MINIMUM_DISTANCE = 18
 SYSTEM_PADDING = 3
 SYSTEM_STRETCHABILITY = 40
+# Staff line is hidden; bar lines run down through the lyric row.
+# LilyPond staff-space units: 0 is the (omitted) staff line, lyrics sit below.
+BARLINE_EXTENT = "#'(-12 . 2)"
+BARLINE_HAIR_THICKNESS = 2.4
+BARLINE_THICK_THICKNESS = 5.0
 STAFF_SIZE = 22
 FONT_NAME = "TeXGyre Schola"           # LilyPond 2.24 ships this serif
 REST_MARK = "\u2013"                   # short en-dash, one per rest beat
@@ -92,13 +103,8 @@ class Bar:
 
     @property
     def width(self) -> int:
-        """How much of a line this bar uses (chord labels and pairs count more)."""
-        n = 0
-        for group in units_in_bar(self):
-            n += 2 if len(group) > 1 else 1
-            for s in group:
-                n += s.text.count(LABEL_JOIN)
-        return n
+        """How many beat-columns this bar uses (a chord is one column)."""
+        return len(units_in_bar(self))
 
 
 @dataclass
@@ -115,13 +121,28 @@ def _is_event(syllable: Syllable) -> bool:
     return not syllable.is_rest and not syllable.is_hold
 
 
-def bell_label(pitches) -> str:
-    """The plain staff-sheet label: highest bell first, off-bell notes as '?'."""
-    bells = []
+def tune_fold_shift(midis) -> int:
+    """The same whole-tune octave shift ly2chime applies, or 0 if none fits."""
+    midis = list(midis or [])
+    if not midis:
+        return 0
+    shift = bell_map.fold_shift(midis)
+    return 0 if shift is None else shift
+
+
+def bell_parts(pitches, shift=0) -> list:
+    """Bell numbers, highest first; off-bell notes (after the fold) are '?'."""
+    parts = []
     for midi in sorted(set(pitches), reverse=True):
-        n = chime_notemap.BELL_NUMBER.get(midi)
-        bells.append(str(n) if n is not None else "?")
-    return LABEL_JOIN.join(bells) if bells else REST_MARK
+        n = chime_notemap.BELL_NUMBER.get(midi + shift)
+        parts.append(str(n) if n is not None else "?")
+    return parts
+
+
+def bell_label(pitches, shift=0) -> str:
+    """The plain staff-sheet label: highest bell first, off-bell notes as '?'."""
+    parts = bell_parts(pitches, shift=shift)
+    return LABEL_JOIN.join(parts) if parts else REST_MARK
 
 
 def _most_common(values):
@@ -220,7 +241,8 @@ def _bar_starts_from_chords(chords: list) -> list:
     return [(moment, starts[moment]) for moment in sorted(starts)]
 
 
-def _beats_for_bar(bar_start, measure, beat, events, fill_trailing_rests=True):
+def _beats_for_bar(bar_start, measure, beat, events, fill_trailing_rests=True,
+                   shift=0):
     """One mark per beat: a number, a same-beat group under an arc, a hold, or a dash."""
     syllables = []
     if beat <= 0 or measure <= 0:
@@ -239,11 +261,11 @@ def _beats_for_bar(bar_start, measure, beat, events, fill_trailing_rests=True):
             if len(starting) == 1:
                 e = starting[0]
                 syllables.append(Syllable(
-                    bell_label(e.pitches), slot, False, chord=e.chord))
+                    bell_label(e.pitches, shift=shift), slot, False, chord=e.chord))
             else:
                 for i, e in enumerate(starting):
                     s = Syllable(
-                        bell_label(e.pitches), e.end - e.start, False,
+                        bell_label(e.pitches, shift=shift), e.end - e.start, False,
                         chord=e.chord)
                     if i == 0:
                         s.slur_start = True
@@ -296,7 +318,7 @@ def annotate_repeats(bars: list, repeats: list) -> None:
                         bar.end_repeat = True
 
 
-def _bars_from_starts(starts, measure, ts, events) -> list:
+def _bars_from_starts(starts, measure, ts, events, shift=0) -> list:
     beat = beat_length(ts)
     last_i = len(starts) - 1
     out = []
@@ -309,7 +331,7 @@ def _bars_from_starts(starts, measure, ts, events) -> list:
             this_measure = measure
         syllables = _beats_for_bar(
             bar_start, this_measure, beat, events,
-            fill_trailing_rests=(i != last_i))
+            fill_trailing_rests=(i != last_i), shift=shift)
         out.append(Bar(
             number, syllables, start=bar_start, measure=this_measure,
             time_signature=ts if i == 0 else None))
@@ -330,7 +352,9 @@ def bars_from_heads(heads: list, repeats=None, time_signature=None) -> list:
     if time_signature is not None:
         measure = Fraction(time_signature[0], time_signature[1])
     events = sounding_events(heads)
-    bars = _bars_from_starts(_bar_starts_from_heads(heads), measure, ts, events)
+    shift = tune_fold_shift(m for e in events for m in e.pitches)
+    bars = _bars_from_starts(_bar_starts_from_heads(heads), measure, ts, events,
+                             shift=shift)
     annotate_repeats(bars, repeats or [])
     if bars and not bars[-1].end_repeat:
         bars[-1].final = True
@@ -354,7 +378,9 @@ def bars_from_chords(chords: list, repeats=None, time_signature=None,
         length = c.heads[0].length or QUAVER
         events.append(Sounding(
             start=c.moment, end=c.moment + length, chord=c, pitches=c.pitches))
-    bars = _bars_from_starts(_bar_starts_from_chords(chords), measure, ts, events)
+    shift = tune_fold_shift(m for e in events for m in e.pitches)
+    bars = _bars_from_starts(_bar_starts_from_chords(chords), measure, ts, events,
+                             shift=shift)
     annotate_repeats(bars, repeats or [])
     if bars and not bars[-1].end_repeat:
         bars[-1].final = True
@@ -363,7 +389,7 @@ def bars_from_chords(chords: list, repeats=None, time_signature=None,
 
 def pack_lines(bars: list, bars_per_line=BARS_PER_LINE,
                budget=LINE_SYLLABLE_BUDGET) -> list:
-    """Groups of about four bars; fewer when a line would be too crowded."""
+    """Groups of about four bars; fewer when a line would have too many beats."""
     lines, current, used = [], [], 0
     for bar in bars:
         w = bar.width
@@ -381,20 +407,31 @@ def _lily_string(text: str) -> str:
     return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _lily_column(text: str) -> str:
+    """One beat: a single mark, or a vertical stack of up to four bell numbers."""
+    parts = text.split(LABEL_JOIN) if LABEL_JOIN in text else [text]
+    if len(parts) == 1:
+        body = _lily_string(parts[0])
+    else:
+        body = "\\center-column { %s }" % " ".join(_lily_string(p) for p in parts)
+    # Top-align so a single number sits on the same line as a chord's
+    # highest bell, and hold-dots stay on that line.
+    return "\\general-align #Y #UP %s" % body
+
+
 def _lily_lyric(syllable: Syllable) -> str:
-    """A padded mark so a wide 4/6/8 or a dash does not run into its neighbour."""
-    body = _lily_string(syllable.text)
-    if LABEL_JOIN in syllable.text:
-        return "\\markup \\pad-x #0.7 \\fontsize #-1 %s" % body
-    return "\\markup \\pad-x #0.5 %s" % body
+    """One beat-column, padded so neighbours do not run together."""
+    return "\\markup { \\pad-x #0.45 %s }" % _lily_column(syllable.text)
 
 
 def _lily_group(group: list) -> str:
     """One lyric grob: a single mark, or an arc over the numbers that share a beat."""
     if len(group) == 1:
         return _lily_lyric(group[0])
-    return "\\markup \\pad-x #0.5 \\overtie \\line { %s }" % " ".join(
-        _lily_string(s.text) for s in group)
+    # Already inside \markup, so the pair is commands, not a nested \markup.
+    # A little space between the pair so "7 1" is not read as "71".
+    inner = " \\hspace #0.7 ".join(_lily_column(s.text) for s in group)
+    return "\\markup { \\pad-x #0.45 \\overtie \\line { %s } }" % inner
 
 
 def units_in_bar(bar: Bar) -> list:
@@ -487,6 +524,7 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
     font_s = _lily_string(FONT_NAME)
     ily = notemap_ily.as_posix().replace("\\", "/")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    ragged_last = "##t" if (not lines or len(lines[-1]) < BARS_PER_LINE) else "##f"
     dest.write_text(
         "\\version \"%s\"\n"
         "\\include \"%s\"\n\n"
@@ -503,7 +541,7 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
         "  page-count = 1\n"
         "  print-page-number = ##f\n"
         "  ragged-right = ##f\n"
-        "  ragged-last = ##f\n"
+        "  ragged-last = %s\n"
         "  ragged-bottom = ##f\n"
         "  ragged-last-bottom = ##f\n"
         "  system-system-spacing =\n"
@@ -531,9 +569,14 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
         "      \\omit Dots\n"
         "      \\omit Accidental\n"
         "      \\omit LedgerLineSpanner\n"
-        "      \\override StaffSymbol.line-count = #1\n"
+        "      \\override StaffSymbol.stencil = ##f\n"
+        "      \\override BarLine.bar-extent = %s\n"
+        "      \\override BarLine.hair-thickness = #%s\n"
+        "      \\override BarLine.thick-thickness = #%s\n"
         "      \\override TimeSignature.style = #'numbered\n"
         "      \\override TimeSignature.font-size = #%d\n"
+        "      \\override TimeSignature.Y-offset = #-4\n"
+        "      \\override TimeSignature.extra-spacing-width = #'(0 . 1.8)\n"
         "    } \\new Voice = \"ring\" {\n"
         "      \\numericTimeSignature\n"
         "      \\time %d/%d\n"
@@ -565,9 +608,11 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
         "}\n" % (
             LILYPOND_VERSION, ily, STAFF_SIZE, PAPER_SIZE,
             MARGIN_MM, MARGIN_MM, MARGIN_MM, MARGIN_MM,
+            ragged_last,
             SYSTEM_BASIC_DISTANCE, SYSTEM_MINIMUM_DISTANCE,
             SYSTEM_PADDING, SYSTEM_STRETCHABILITY,
             font_s, TITLE_FONT_SIZE, title_s, TITLE_GAP,
+            BARLINE_EXTENT, BARLINE_HAIR_THICKNESS, BARLINE_THICK_THICKNESS,
             TIME_SIG_FONT_SIZE, num, den, font_s,
             " ".join(voice),
             font_s, NUMBER_FONT_SIZE,
