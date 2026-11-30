@@ -374,10 +374,13 @@ def main(argv=None):
         ringing_pages = []
         ringing_dot = False
         try:
-            bars = chime_ringing.bars_from_chords(chime_notemap.printed_chords(heads))
+            time_sig = chime_ringing.time_signature_from_source(source)
+            bars = chime_ringing.bars_from_heads(
+                heads, repeats=repeats or [], time_signature=time_sig)
             ring_dir = work / chime_styles.SHEET_STYLE_RINGING
             ring_ly = ring_dir / "ringing.ly"
-            chime_ringing.write_lilypond(title, bars, RINGING_ILY, ring_ly)
+            chime_ringing.write_lilypond(title, bars, RINGING_ILY, ring_ly,
+                                         time_signature=time_sig)
             ringing_pdf, ring_tsv, _ring_log = run_ringing_lilypond(
                 args.lilypond, ring_ly, ring_dir)
             ringing_pages = render_pages(ringing_pdf, work / "pages" /

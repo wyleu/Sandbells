@@ -1412,6 +1412,117 @@ class ChimeRingingLayoutTests(unittest.TestCase):
         five_short = chime_ringing.pack_lines([short] * 5)
         self.assertEqual(len(five_short[0]), chime_ringing.BARS_PER_LINE)
 
+    def _head(self, moment, bar, pos, midi, length, tied=False):
+        from fractions import Fraction
+        from bells.chime_notemap import Head
+        return Head(page=1, fx=0.1, fy=0.1, fw=0.01, fh=0.01,
+                    moment=Fraction(moment), bar=bar,
+                    bar_pos=Fraction(pos), midi=midi, name="x",
+                    staff="bells", length=Fraction(length), tied=tied)
+
+    def test_held_beats_are_dots_and_rests_are_one_dash_per_beat(self):
+        # 4/4: opening dotted-minim rest then a crotchet; bar 5 a dotted
+        # minim then a crotchet (God Rest): "– – – 7" and "3 · · 7".
+        from bells.chime_notemap import printed_chords
+        heads = [
+            self._head("3/4", 1, "3/4", 55, "1/4"),
+            self._head("1", 2, "0", 62, "3/4"),
+            self._head("7/4", 2, "3/4", 55, "1/4"),
+            self._head("2", 3, "0", 55, "1"),
+        ]
+        bars = chime_ringing.bars_from_chords(printed_chords(heads))
+        self.assertEqual(
+            [s.text for s in bars[0].syllables],
+            [chime_ringing.REST_MARK, chime_ringing.REST_MARK,
+             chime_ringing.REST_MARK, "7"])
+        self.assertTrue(all(s.is_rest for s in bars[0].syllables[:3]))
+        self.assertEqual(
+            [s.text for s in bars[1].syllables],
+            ["3", chime_ringing.HOLD_MARK, chime_ringing.HOLD_MARK, "7"])
+        self.assertTrue(bars[1].syllables[1].is_hold)
+        self.assertTrue(bars[1].syllables[2].is_hold)
+        self.assertFalse(bars[1].syllables[0].is_hold)
+        self.assertEqual(bars[0].time_signature, (4, 4))
+
+    def test_a_tied_note_continues_as_hold_dots_in_the_next_bar(self):
+        # 3/4: dotted minim tied into the next bar's dotted minim.
+        heads = [
+            self._head("0", 1, "0", 53, "3/4"),
+            self._head("3/4", 2, "0", 53, "3/4", tied=True),
+        ]
+        bars = chime_ringing.bars_from_heads(heads, time_signature=(3, 4))
+        self.assertEqual(len(bars), 2)
+        self.assertEqual(
+            [s.text for s in bars[0].syllables],
+            ["8", chime_ringing.HOLD_MARK, chime_ringing.HOLD_MARK])
+        self.assertEqual(
+            [s.text for s in bars[1].syllables],
+            [chime_ringing.HOLD_MARK, chime_ringing.HOLD_MARK,
+             chime_ringing.HOLD_MARK])
+        self.assertTrue(all(s.is_hold for s in bars[1].syllables))
+        units = chime_ringing.units_for_lines(bars)
+        # Six engraved marks, only the opening number is a dot event.
+        self.assertEqual(len(units), 6)
+        fake_rows = [{
+            "page": "1", "paper_w": "100", "paper_h": "100",
+            "x1": str(10 + i * 10), "x2": str(16 + i * 10),
+            "y1": "20", "y2": "28",
+        } for i in range(6)]
+        positions = chime_ringing.positions_from_sheet(fake_rows, units)
+        self.assertEqual(len(positions), 1)
+
+    def test_time_signature_is_read_from_the_source(self):
+        self.assertEqual(
+            chime_ringing.time_signature_from_source(r"\time 3/4"), (3, 4))
+        self.assertEqual(
+            chime_ringing.time_signature_from_source(r"\time 6/8"), (6, 8))
+        self.assertIsNone(chime_ringing.time_signature_from_source("no time"))
+        from fractions import Fraction
+        self.assertEqual(
+            chime_ringing.time_signature_from_measure(Fraction(3, 4)), (3, 4))
+        self.assertEqual(
+            chime_ringing.time_signature_from_measure(Fraction(1)), (4, 4))
+
+    def test_volta_brackets_and_repeat_marks_follow_the_staff_spans(self):
+        from fractions import Fraction
+        from bells.chime_notemap import RepeatSpan, printed_chords
+        # Four 3/4 bars: two-bar body, one-bar 1st ending, one-bar 2nd ending.
+        heads = [
+            self._head("0", 1, "0", 60, "3/4"),
+            self._head("3/4", 2, "0", 62, "3/4"),
+            self._head("3/2", 3, "0", 64, "3/4"),
+            self._head("9/4", 4, "0", 65, "3/4"),
+        ]
+        span = RepeatSpan(
+            start=Fraction(0), body_end=Fraction(3, 2), end=Fraction(3),
+            count=2,
+            alternatives=[
+                (Fraction(3, 2), Fraction(9, 4), (1,)),
+                (Fraction(9, 4), Fraction(3), (2,)),
+            ])
+        bars = chime_ringing.bars_from_chords(
+            printed_chords(heads), repeats=[span], time_signature=(3, 4))
+        self.assertEqual(len(bars), 4)
+        self.assertTrue(bars[0].start_repeat)
+        self.assertFalse(bars[0].end_repeat)
+        self.assertEqual(bars[2].volta_start, "1.")
+        self.assertTrue(bars[2].volta_end)
+        self.assertTrue(bars[2].end_repeat)
+        self.assertEqual(bars[3].volta_start, "2.")
+        self.assertTrue(bars[3].volta_end)
+        self.assertFalse(bars[3].end_repeat)
+        self.assertTrue(bars[3].final)
+        ly = chime_ringing.write_lilypond(
+            "Repeat Test", bars, Path("/tmp/unused.ily"),
+            Path("/tmp/ringing-v2-volta-test.ly"), time_signature=(3, 4))
+        text = Path("/tmp/ringing-v2-volta-test.ly").read_text()
+        self.assertIn("\\time 3/4", text)
+        self.assertIn("start-repeat", text)
+        self.assertIn("end-repeat", text)
+        self.assertIn('(volta "1.")', text)
+        self.assertIn('(volta "2.")', text)
+        self.assertEqual(ly, 4)
+
 
 @needs_poppler
 class ChimeRingingSheetTests(ChimesRootMixin, TestCase):
