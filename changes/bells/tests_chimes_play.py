@@ -1466,8 +1466,9 @@ class ChimeRingingLayoutTests(unittest.TestCase):
             if len(line) > 1:
                 self.assertLessEqual(sum(b.width for b in line),
                                      chime_ringing.LINE_SYLLABLE_BUDGET)
+        # Five short bars are shared 3 + 2 over two lines, not 4 + 1.
         five_short = chime_ringing.pack_lines([short] * 5)
-        self.assertEqual(len(five_short[0]), chime_ringing.BARS_PER_LINE)
+        self.assertEqual([len(line) for line in five_short], [3, 2])
 
     def _head(self, moment, bar, pos, midi, length, tied=False):
         from fractions import Fraction
@@ -1579,6 +1580,183 @@ class ChimeRingingLayoutTests(unittest.TestCase):
         self.assertIn('(volta "1.")', text)
         self.assertIn('(volta "2.")', text)
         self.assertEqual(ly, 4)
+
+
+class ChimeRingingEvenLayoutTests(unittest.TestCase):
+    """Ringing v4: even beat columns, real bar lines, balanced lines."""
+
+    @staticmethod
+    def _bar(n, texts, length="1/4"):
+        from fractions import Fraction
+        Bar, Syllable = chime_ringing.Bar, chime_ringing.Syllable
+        return Bar(n, [Syllable(t, Fraction(length), t == chime_ringing.REST_MARK,
+                                is_hold=t == chime_ringing.HOLD_MARK)
+                       for t in texts])
+
+    def _bars(self, count, texts=("1", "2", "3", "4")):
+        return [self._bar(i + 1, texts) for i in range(count)]
+
+    def _write(self, bars, ts=(4, 4)):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "r.ly"
+            n = chime_ringing.write_lilypond(
+                "Even", bars, Path(tmp) / "hook.ily", dest, ts)
+            return dest.read_text(), n
+
+    def test_bars_are_shared_evenly_so_the_last_line_is_not_half_empty(self):
+        for count, expect in [(1, [1]), (3, [3]), (4, [4]), (5, [3, 2]),
+                              (9, [3, 3, 3]), (13, [4, 3, 3, 3]),
+                              (16, [4, 4, 4, 4]), (17, [4, 4, 3, 3, 3]),
+                              (19, [4, 4, 4, 4, 3])]:
+            bars = self._bars(count)
+            lines = chime_ringing.pack_lines(bars)
+            self.assertEqual([len(line) for line in lines], expect, count)
+            flat = [b for line in lines for b in line]
+            self.assertEqual(flat, bars)               # same bars, same order
+            sizes = [len(line) for line in lines]
+            self.assertLessEqual(max(sizes) - min(sizes), 1 if count > 4 else 0)
+        # A very wide bar still gets a line of its own rather than failing.
+        wide = self._bar(1, ["1"] * 20)
+        self.assertEqual(chime_ringing.pack_lines([wide]), [[wide]])
+
+    def test_every_beat_is_a_box_of_the_same_width(self):
+        from fractions import Fraction
+        Bar, Syllable = chime_ringing.Bar, chime_ringing.Syllable
+        pair = Bar(2, [
+            Syllable("7", Fraction(1, 8), False, slur_start=True),
+            Syllable("1", Fraction(1, 8), False, slur_end=True),
+            Syllable("2", Fraction(1, 4), False),
+            Syllable(chime_ringing.REST_MARK, Fraction(1, 4), True),
+            Syllable("1/4/6/8", Fraction(1, 4), False)])
+        first = self._bar(1, ["1/8", "3", chime_ringing.HOLD_MARK, "5"])
+        text, n = self._write([first, pair])
+        half = chime_ringing.COLUMN_WIDTH / 2
+        box = "\\pad-to-box #'(-%s . %s) #'(0 . 0)" % (half, half)
+        # Eight beat-columns (the 7-1 quaver pair is one) all in a box.
+        self.assertEqual(text.count(box), 8)
+        self.assertEqual(text.count("\\markup"), 8 + 2)   # + the title and its gap
+        self.assertIn("\\overtie", text)
+        self.assertEqual(n, 3 + 4)       # not the hold or the rest; 7 and 1 are two
+
+    def test_stacked_numbers_are_spaced_apart_not_a_fraction(self):
+        text, _ = self._write([self._bar(1, ["1/6", "2/7", "1/4/8", "5"])])
+        self.assertIn("baseline-skip . %s" % chime_ringing.STACK_PITCH, text)
+        self.assertGreater(chime_ringing.STACK_PITCH, chime_ringing.DIGIT_HEIGHT * 1.3)
+        # Stack members are separate strings, never "1/6" drawn as one mark.
+        self.assertNotIn('"1/6"', text)
+        self.assertIn('"1" "4" "8"', text)
+
+    def test_a_dash_or_dot_sits_at_the_height_of_a_digit(self):
+        text, _ = self._write([self._bar(1, [chime_ringing.REST_MARK, "1",
+                                            chime_ringing.HOLD_MARK, "2"])])
+        self.assertIn('\\transparent "0"', text)
+
+    def test_bar_lines_cover_the_tallest_stack_on_their_line(self):
+        one = chime_ringing.bar_extent(1)
+        four = chime_ringing.bar_extent(4)
+
+        def nums(extent):
+            return [float(x) for x in extent.replace("#'(", "").rstrip(")").split(" . ")]
+        (lo1, hi1), (lo4, hi4) = nums(one), nums(four)
+        self.assertEqual(hi1, hi4)
+        self.assertGreater(hi1, chime_ringing.ROW_TOP)         # starts above the top number
+        self.assertLess(lo1, chime_ringing.ROW_TOP - chime_ringing.DIGIT_HEIGHT)
+        self.assertLess(lo4, lo1 - 3 * chime_ringing.STACK_PITCH + 0.01)
+        self.assertEqual(chime_ringing.line_rows([self._bar(1, ["1", "2/5", "3", "4"])]), 2)
+        self.assertEqual(chime_ringing.line_rows([self._bar(1, ["1/4/6/8"])]), 4)
+        # Line one has a 1-row stack and line two a 4-row stack.
+        bars = self._bars(4) + self._bars(4, ("1/4/6/8", "2", "3", "4"))
+        text, _ = self._write(bars)
+        self.assertIn("BarLine.bar-extent = %s" % one, text)
+        self.assertIn("Staff.BarLine.bar-extent = %s" % four, text)
+        self.assertIn("BarLine.extra-spacing-width", text)
+
+    def test_a_repeat_sign_at_the_start_of_a_tall_line_gets_a_tall_bar(self):
+        short, tall = self._bars(4), self._bars(4, ("1/4/6/8", "2", "3", "4"))
+        tall[0].start_repeat = True
+        text, _ = self._write(short + tall)
+        # The bar at the end of line one is also the |: of line two.
+        before_break = text.split("\\break")[0]
+        self.assertTrue(before_break.rstrip().endswith(
+            "Staff.BarLine.bar-extent = %s" % chime_ringing.bar_extent(4)))
+        plain = self._bars(4) + self._bars(4, ("1/4/6/8", "2", "3", "4"))
+        text2, _ = self._write(plain)
+        self.assertTrue(text2.split("\\break")[0].rstrip().endswith(
+            "Staff.BarLine.bar-extent = %s" % chime_ringing.bar_extent(1)))
+
+    def test_balanced_lines_fill_the_width_and_only_a_tiny_last_line_is_ragged(self):
+        text, _ = self._write(self._bars(9))
+        self.assertIn("ragged-last = ##f", text)
+        text, _ = self._write(self._bars(1))
+        self.assertIn("ragged-last = ##t", text)
+
+    def test_marks_are_read_into_lines_by_their_tops(self):
+        # A four-number stack hangs far below a single number on the same line,
+        # so its middle is a long way down; its top is level with the others.
+        def row(i, x, top, bottom):
+            return {"index": str(i), "text": "x", "page": "1", "paper_w": "595",
+                    "paper_h": "842", "x1": str(x), "x2": str(x + 5),
+                    "y1": str(-bottom), "y2": str(-top)}
+        rows = [row(0, 10, 100, 104), row(1, 20, 100, 124), row(2, 30, 100, 104),
+                row(3, 10, 140, 144), row(4, 20, 140, 144)]
+        order = chime_ringing.parse_ringing_tsv(
+            "index\ttext\tpage\tpaper_w\tpaper_h\tx1\tx2\ty1\ty2\n"
+            + "\n".join("\t".join(r[k] for k in (
+                "index", "text", "page", "paper_w", "paper_h", "x1", "x2", "y1", "y2"))
+                for r in rows) + "\n")
+        self.assertEqual([r["index"] for r in order], ["0", "1", "2", "3", "4"])
+
+
+@needs_lilypond
+class ChimeRingingEvenLilypondTests(unittest.TestCase):
+    """Engrave a v4 sheet with the real LilyPond and measure the columns."""
+
+    def test_columns_are_evenly_spaced_and_tops_line_up(self):
+        from fractions import Fraction
+        Bar, Syllable = chime_ringing.Bar, chime_ringing.Syllable
+
+        def bar(n, items):
+            return Bar(n, [Syllable(t, Fraction(1, 4),
+                                    t == chime_ringing.REST_MARK,
+                                    is_hold=t == chime_ringing.HOLD_MARK)
+                           for t in items])
+        bars = []
+        sets = [("1", "2", "3", "4"), ("1/4/6/8", "5", chime_ringing.REST_MARK, "3/5"),
+                ("7", "6", "5", "4"), ("2/7", "1/6", "3", chime_ringing.HOLD_MARK)]
+        for i in range(9):
+            bars.append(bar(i + 1, sets[i % 4]))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ly = tmp / "ringing.ly"
+            n = chime_ringing.write_lilypond(
+                "Even", bars, CHIME_TOOLS / "chime-ringing-notemap.ily", ly, (4, 4))
+            env = dict(os.environ, CHIME_NOTEMAP_OUT=str(tmp / "notemap.tsv"))
+            done = subprocess.run(
+                ["lilypond", "-I", str(CHIME_TOOLS), "-o", str(tmp / "r"), str(ly)],
+                cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            rows = chime_ringing.parse_ringing_tsv((tmp / "notemap.tsv").read_text())
+        self.assertEqual(len(rows), 36)
+        # Three lines of three bars: 12 beats each.
+        by_line = {}
+        for r in rows:
+            by_line.setdefault(round(max(float(r["y1"]), float(r["y2"]))), []).append(r)
+        lines = [by_line[k] for k in sorted(by_line, reverse=True)]
+        self.assertEqual([len(line) for line in lines], [12, 12, 12])
+        for line in lines:
+            line.sort(key=lambda r: float(r["x1"]))
+            widths = {round(float(r["x2"]) - float(r["x1"]), 2) for r in line}
+            self.assertEqual(len(widths), 1, widths)     # every beat box is as wide
+            centres = [(float(r["x1"]) + float(r["x2"])) / 2 for r in line]
+            gaps = [b - a for a, b in zip(centres, centres[1:])]
+            inside = [g for i, g in enumerate(gaps) if (i + 1) % 4]
+            self.assertLess(max(inside) - min(inside), 0.05, gaps)   # even in a bar
+            across = [g for i, g in enumerate(gaps) if not (i + 1) % 4]
+            self.assertLess(max(across) - min(across), 0.05, gaps)
+            self.assertGreater(min(across), max(inside))              # room at a bar line
+            tops = {round(max(float(r["y1"]), float(r["y2"])), 1) for r in line}
+            self.assertLessEqual(max(tops) - min(tops), 0.5, tops)    # tops are level
+        self.assertEqual(n, 32)           # not the 2 rests or the 2 hold dots
 
 
 @needs_poppler

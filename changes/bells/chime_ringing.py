@@ -12,8 +12,13 @@ score.  Chords are stacked vertically (highest bell at the top), centred
 on the beat, so a 4-note chord takes the same beat width as a
 single number.  Bell numbers use the same whole-tune octave fold
 as ly2chime, so a master written an octave above the tower (F5
-for bell 1, and so on) still maps.  Bar lines run through the
-row of numbers.
+for bell 1, and so on) still maps.
+
+Layout: every beat column has the same width (tempo layout), whatever it
+holds, and the stacked numbers are spaced well apart so they do not read
+as a fraction.  Real bar lines run through the row from above the tallest
+stack on the line to below its lowest number.  Bars are shared out evenly
+over the lines, so the last line is not left half empty.
 
 The dancing-dot map is taken from the visible numbers only (held-beat
 dots and rest dashes are not events), then checked against the coloured
@@ -40,22 +45,40 @@ except ImportError:                    # chime-build
 # enough to read across the room).
 PAPER_SIZE = "a4"                      # portrait; the staff sheets are landscape
 BARS_PER_LINE = 4
-# A busy bar (wide 1/4/6/8 chords) uses more of the line; stop adding
-# bars once this many beat-columns would be on it.  Four 4/4 bars is 16.
+# A busy bar uses more of the line; no line holds more than this many
+# beat-columns.  Four 4/4 bars is 16.  Every column is the same width, so
+# this is what keeps the numbers from being squeezed.
 LINE_SYLLABLE_BUDGET = 16
 MARGIN_MM = 16
 TITLE_FONT_SIZE = 7                    # LilyPond font-size steps (readable title)
-NUMBER_FONT_SIZE = 9                   # large serif numbers
+NUMBER_FONT_SIZE = 8                   # large serif numbers
 TIME_SIG_FONT_SIZE = 5                 # stacked 4/4 (etc.) at the start
 TITLE_GAP = 2                          # \markup \vspace after the title
 SYSTEM_BASIC_DISTANCE = 22
 SYSTEM_MINIMUM_DISTANCE = 18
 SYSTEM_PADDING = 3
 SYSTEM_STRETCHABILITY = 40
-# Staff line is hidden; bar lines run down through the lyric row.
-# LilyPond staff-space units: 0 is the (omitted) staff line, lyrics sit below.
-BARLINE_EXTENT = "#'(-12 . 2)"
-BARLINE_HAIR_THICKNESS = 2.4
+# Every beat is a box this wide (LilyPond staff-space units), so the beats
+# of a line are evenly spaced however much is written in them.  A quaver
+# pair is set smaller to fit the same box.
+COLUMN_WIDTH = 5.0
+PAIR_FONT_STEPS = -3.5                 # LilyPond font-size steps smaller than a single number
+PAIR_GAP = 0.2
+# Stacked bell numbers: distance from one baseline to the next, in
+# staff-spaces.  Wide enough that a "1" over a "6" is two numbers, not a fraction.
+STACK_PITCH = 5.3
+DIGIT_HEIGHT = 3.6                     # a bell number at NUMBER_FONT_SIZE
+# Staff line is hidden; the bar lines are drawn by BarLine.bar-extent, in
+# staff-spaces from the (one-line) staff.  ROW_TOP is where the first row of
+# numbers has its top; a bar line starts BAR_OVER above it and ends BAR_UNDER
+# below the lowest number on the line.
+ROW_TOP = 0.5
+LYRIC_RAISE = 8.0                      # staff-spaces the lyric row is lifted to sit on the staff line
+TIME_SIG_Y = -3.2                      # centre of the time signature, level with the numbers
+BAR_OVER = 1.2
+BAR_UNDER = 2.0
+BAR_CLEARANCE = 2.2                    # room kept clear each side of a bar line
+BARLINE_HAIR_THICKNESS = 3.0
 BARLINE_THICK_THICKNESS = 5.0
 STAFF_SIZE = 22
 FONT_NAME = "TeXGyre Schola"           # LilyPond 2.24 ships this serif
@@ -387,20 +410,104 @@ def bars_from_chords(chords: list, repeats=None, time_signature=None,
     return bars
 
 
-def pack_lines(bars: list, bars_per_line=BARS_PER_LINE,
-               budget=LINE_SYLLABLE_BUDGET) -> list:
-    """Groups of about four bars; fewer when a line would have too many beats."""
-    lines, current, used = [], [], 0
+def _line_weight(bars: list) -> float:
+    """Beat-columns a line of bars needs."""
+    return sum(b.width for b in bars)
+
+
+def _greedy_lines(bars, bars_per_line, budget) -> list:
+    lines, current, used = [], [], 0.0
     for bar in bars:
         w = bar.width
         if current and (len(current) >= bars_per_line or used + w > budget):
             lines.append(current)
-            current, used = [], 0
+            current, used = [], 0.0
         current.append(bar)
         used += w
     if current:
         lines.append(current)
     return lines
+
+
+def pack_lines(bars: list, bars_per_line=BARS_PER_LINE,
+               budget=LINE_SYLLABLE_BUDGET) -> list:
+    """Bars shared out evenly over as few lines as the limits allow.
+
+    The number of lines is what filling each line (up to four bars, sixteen
+    columns) would need; the bars are then spread so the lines are as near
+    the same length as possible, rather than three full lines and a short
+    one.  A single bar wider than the budget has a line to itself.
+    """
+    if not bars:
+        return []
+    greedy = _greedy_lines(bars, bars_per_line, budget)
+    n_lines, n = len(greedy), len(bars)
+    if n_lines == 1:
+        return greedy
+    widths = [b.width for b in bars]
+    prefix = [0]
+    for w in widths:
+        prefix.append(prefix[-1] + w)
+    inf = (float("inf"),) * 3
+
+    def cost_of(i, j, first):
+        """Weight of bars[i:j] as a line, or None if over the limits."""
+        w = prefix[j] - prefix[i]
+        if j - i > 1 and (j - i > bars_per_line or w > budget):
+            return None
+        return w
+
+    # best[k][j]: lowest (longest line, sum of squares, fullness of later
+    # lines) putting the first j bars on k lines.  The last term only breaks
+    # ties: it keeps the fuller lines first.
+    best = [[inf] * (n + 1) for _ in range(n_lines + 1)]
+    cut = [[0] * (n + 1) for _ in range(n_lines + 1)]
+    best[0][0] = (0.0, 0.0, 0.0)
+    for k in range(1, n_lines + 1):
+        for j in range(k, n + 1):
+            for i in range(k - 1, j):
+                if best[k - 1][i] == inf:
+                    continue
+                w = cost_of(i, j, k == 1)
+                if w is None:
+                    continue
+                cand = (max(best[k - 1][i][0], w), best[k - 1][i][1] + w * w,
+                        best[k - 1][i][2] + k * w)
+                if cand < best[k][j]:
+                    best[k][j], cut[k][j] = cand, i
+    if best[n_lines][n] == inf:
+        return greedy
+    lines, j = [], n
+    for k in range(n_lines, 0, -1):
+        i = cut[k][j]
+        lines.append(bars[i:j])
+        j = i
+    lines.reverse()
+    return lines
+
+
+def unit_rows(group: list) -> int:
+    """How many stacked numbers (1 to 4) the tallest mark of a beat has."""
+    rows = 1
+    for s in group:
+        rows = max(rows, len(s.text.split(LABEL_JOIN)) if s.text else 1)
+    return rows
+
+
+def line_rows(line: list) -> int:
+    """The tallest stack on a line of bars."""
+    rows = 1
+    for bar in line:
+        for group in units_in_bar(bar):
+            rows = max(rows, unit_rows(group))
+    return rows
+
+
+def bar_extent(rows: int) -> str:
+    """BarLine.bar-extent covering a stack of this many rows, plus a margin."""
+    top = ROW_TOP + BAR_OVER
+    low = ROW_TOP - DIGIT_HEIGHT - (rows - 1) * STACK_PITCH - BAR_UNDER
+    return "#'(%.2f . %.2f)" % (low, top)
 
 
 def _lily_string(text: str) -> str:
@@ -410,18 +517,29 @@ def _lily_string(text: str) -> str:
 def _lily_column(text: str) -> str:
     """One beat: a single mark, or a vertical stack of up to four bell numbers."""
     parts = text.split(LABEL_JOIN) if LABEL_JOIN in text else [text]
-    if len(parts) == 1:
-        body = _lily_string(parts[0])
+    if len(parts) > 1:
+        body = "\\center-align \\override #'(baseline-skip . %s) \\center-column { %s }" % (
+            STACK_PITCH, " ".join(_lily_string(p) for p in parts))
+    elif text in (REST_MARK, HOLD_MARK):
+        # A dash or dot sits at the height of a digit, not at the very top.
+        body = "\\combine \\center-align \\transparent \"0\" \\center-align %s" % (
+            _lily_string(text))
     else:
-        body = "\\center-column { %s }" % " ".join(_lily_string(p) for p in parts)
+        body = "\\center-align %s" % _lily_string(text)
     # Top-align so a single number sits on the same line as a chord's
     # highest bell, and hold-dots stay on that line.
     return "\\general-align #Y #UP %s" % body
 
 
+def _lily_box(inner: str) -> str:
+    """The beat's mark inside a box of the same width as every other beat."""
+    half = COLUMN_WIDTH / 2
+    return "\\markup { \\pad-to-box #'(-%s . %s) #'(0 . 0) %s }" % (half, half, inner)
+
+
 def _lily_lyric(syllable: Syllable) -> str:
-    """One beat-column, padded so neighbours do not run together."""
-    return "\\markup { \\pad-x #0.45 %s }" % _lily_column(syllable.text)
+    """One beat-column."""
+    return _lily_box(_lily_column(syllable.text))
 
 
 def _lily_group(group: list) -> str:
@@ -429,9 +547,12 @@ def _lily_group(group: list) -> str:
     if len(group) == 1:
         return _lily_lyric(group[0])
     # Already inside \markup, so the pair is commands, not a nested \markup.
-    # A little space between the pair so "7 1" is not read as "71".
-    inner = " \\hspace #0.7 ".join(_lily_column(s.text) for s in group)
-    return "\\markup { \\pad-x #0.45 \\overtie \\line { %s } }" % inner
+    # Smaller than a single number so it fits the same beat width, and a
+    # little space between the pair so "7 1" is not read as "71".
+    inner = " \\hspace #%s " % PAIR_GAP
+    pair = "\\general-align #Y #UP \\center-align \\overtie \\fontsize #%s \\line { %s }" % (
+        PAIR_FONT_STEPS, inner.join(_lily_column(s.text) for s in group))
+    return _lily_box(pair)
 
 
 def units_in_bar(bar: Bar) -> list:
@@ -499,21 +620,37 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
     n_numbers = 0
     prev = None
     first_bar_done = False
+    rows_per_line = [line_rows(line) for line in lines]
     for i, line in enumerate(lines):
+        first_unit = True
         for bar in line:
             cmds = _cmds_at_barline(prev, bar)
             if cmds:
                 voice.append(_repeat_cmd(cmds))
-            for group in units_in_bar(bar):
+            units = units_in_bar(bar)
+            for k, group in enumerate(units):
                 voice.append("c" + dur)
                 lyrics.append(_lily_group(group))
                 n_numbers += sum(1 for s in group if _is_event(s))
+                if first_unit and i > 0:
+                    # Bar lines made from here on cover this line's tallest stack.
+                    voice.append("\\override Staff.BarLine.bar-extent = %s"
+                                 % bar_extent(rows_per_line[i]))
+                first_unit = False
             if not first_bar_done:
                 voice.append(
                     "\\override Staff.TimeSignature.stencil = ##f")
                 first_bar_done = True
             prev = bar
         if i < len(lines) - 1:
+            # The bar line at the end of this line is also the next line's
+            # first bar line; it only shows there when it is a |: sign, and
+            # then it must cover the next line's tallest stack as well.
+            rows_here = rows_per_line[i]
+            if lines[i + 1][0].start_repeat:
+                rows_here = max(rows_here, rows_per_line[i + 1])
+            voice.append("\\override Staff.BarLine.bar-extent = %s"
+                         % bar_extent(rows_here))
             voice.append("\\break")
     tail = _cmds_at_barline(prev, None)
     if tail:
@@ -524,7 +661,16 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
     font_s = _lily_string(FONT_NAME)
     ily = notemap_ily.as_posix().replace("\\", "/")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    ragged_last = "##t" if (not lines or len(lines[-1]) < BARS_PER_LINE) else "##f"
+    # Lines are shared out evenly, so the last one fills the width too.  Only a
+    # very short last line (a tune of one or two bars) is left ragged, rather
+    # than spread out to a wide, stretched beat.
+    if len(lines) > 1:
+        longest = max(_line_weight(line) for line in lines)
+        ragged = _line_weight(lines[-1]) < 0.6 * longest
+    else:
+        ragged = _line_weight(lines[0]) < 0.5 * LINE_SYLLABLE_BUDGET if lines else True
+    ragged_last = "##t" if ragged else "##f"
+    first_extent = bar_extent(rows_per_line[0] if rows_per_line else 1)
     dest.write_text(
         "\\version \"%s\"\n"
         "\\include \"%s\"\n\n"
@@ -569,14 +715,17 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
         "      \\omit Dots\n"
         "      \\omit Accidental\n"
         "      \\omit LedgerLineSpanner\n"
+        "      \\override StaffSymbol.line-count = #1\n"
         "      \\override StaffSymbol.stencil = ##f\n"
+        "      \\override BarLine.Y-extent = #'(-1 . 1)\n"
         "      \\override BarLine.bar-extent = %s\n"
+        "      \\override BarLine.extra-spacing-width = #'(-%s . %s)\n"
         "      \\override BarLine.hair-thickness = #%s\n"
         "      \\override BarLine.thick-thickness = #%s\n"
         "      \\override TimeSignature.style = #'numbered\n"
         "      \\override TimeSignature.font-size = #%d\n"
-        "      \\override TimeSignature.Y-offset = #-4\n"
-        "      \\override TimeSignature.extra-spacing-width = #'(0 . 1.8)\n"
+        "      \\override TimeSignature.Y-offset = #%s\n"
+        "      \\override TimeSignature.extra-spacing-width = #'(0 . 2.6)\n"
         "    } \\new Voice = \"ring\" {\n"
         "      \\numericTimeSignature\n"
         "      \\time %d/%d\n"
@@ -593,6 +742,7 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
         "    \\new Lyrics \\with {\n"
         "      \\override LyricText.font-name = %s\n"
         "      \\override LyricText.font-size = #%d\n"
+        "      \\override LyricText.extra-offset = #'(0 . %s)\n"
         "      \\override LyricSpace.minimum-distance = #0.2\n"
         "      \\override VerticalAxisGroup.nonstaff-relatedstaff-spacing =\n"
         "        #'((basic-distance . 1.8) (minimum-distance . 1.5)\n"
@@ -612,28 +762,31 @@ def write_lilypond(title: str, bars: list, notemap_ily: Path, dest: Path,
             SYSTEM_BASIC_DISTANCE, SYSTEM_MINIMUM_DISTANCE,
             SYSTEM_PADDING, SYSTEM_STRETCHABILITY,
             font_s, TITLE_FONT_SIZE, title_s, TITLE_GAP,
-            BARLINE_EXTENT, BARLINE_HAIR_THICKNESS, BARLINE_THICK_THICKNESS,
-            TIME_SIG_FONT_SIZE, num, den, font_s,
+            first_extent, BAR_CLEARANCE, BAR_CLEARANCE, BARLINE_HAIR_THICKNESS, BARLINE_THICK_THICKNESS,
+            TIME_SIG_FONT_SIZE, TIME_SIG_Y, num, den, font_s,
             " ".join(voice),
-            font_s, NUMBER_FONT_SIZE,
+            font_s, NUMBER_FONT_SIZE, LYRIC_RAISE,
             " ".join(lyrics),
         ))
     return n_numbers
 
 
 def _reading_order(rows: list) -> list:
-    """Top-to-bottom, then left-to-right, clustered into lines by vertical gap."""
+    """Top-to-bottom, then left-to-right, clustered into lines by vertical gap.
+
+    The top of each mark is what lines up along a line (a stack of four numbers
+    hangs lower than a single number), so lines are found from the tops."""
     if not rows:
         return []
     prepared = []
     for r in rows:
         y1, y2 = float(r["y1"]), float(r["y2"])
         x1, x2 = float(r["x1"]), float(r["x2"])
-        prepared.append(((int(r["page"]), -(y1 + y2) / 2, (x1 + x2) / 2), r,
+        prepared.append(((int(r["page"]), -max(y1, y2), (x1 + x2) / 2), r,
                          abs(y2 - y1)))
     prepared.sort(key=lambda item: (item[0][0], item[0][1], item[0][2]))
     heights = sorted(h for _, _, h in prepared if h > 0)
-    line_gap = (heights[len(heights) // 2] if heights else 1.0) * 2
+    line_gap = (heights[len(heights) // 2] if heights else 1.0) * 0.5
     lines, current, last_y, last_page = [], [], None, None
     for (page, neg_y, _x), row, _h in prepared:
         if current and (page != last_page or abs(neg_y - last_y) > line_gap):
