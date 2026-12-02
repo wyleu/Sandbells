@@ -271,10 +271,14 @@ def _unlock(fh) -> None:
     fh.close()
 
 
-def start_job(slugs=None) -> tuple[bool, str]:
+def start_job(slugs=None, *, manage_args=None, label=None,
+              extra=None) -> tuple[bool, str]:
     """Start a background rebuild.  slugs=None means every tune that has a .ly.
 
-    Returns (started, message).  Does not wait for LilyPond.
+    manage_args (a list after manage.py) starts another detached job in the
+    same lock, status file and log instead (add-a-tune-from-.ly uses it);
+    label is what the status file records as the command, extra more
+    status fields.  Returns (started, message).  Does not wait for LilyPond.
     """
     ready, msg = rebuild_ready()
     if not ready:
@@ -287,18 +291,24 @@ def start_job(slugs=None) -> tuple[bool, str]:
     try:
         if job_is_running():
             return False, ALREADY_RUNNING
-        cmd = [sys.executable, str(manage_py()), "chime_rebuild"]
-        if slugs:
-            cmd.extend(list(slugs))
+        cmd = [sys.executable, str(manage_py())]
+        if manage_args:
+            cmd.extend(manage_args)
         else:
-            cmd.append("--all")
+            cmd.append("chime_rebuild")
+            if slugs:
+                cmd.extend(list(slugs))
+            else:
+                cmd.append("--all")
+        command = label if label is not None else (
+            "all" if not slugs else list(slugs))
+        extra = dict(extra or {})
         log = log_path()
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("")
         write_status(_empty_status(
             state=STATE_RUNNING, started_at=_now(), pid=os.getpid(),
-            command="all" if not slugs else list(slugs),
-            message="Starting…",
+            command=command, message="Starting…", **extra,
         ))
         try:
             with log.open("ab") as fh:
@@ -319,8 +329,7 @@ def start_job(slugs=None) -> tuple[bool, str]:
             return False, "The rebuild could not be started: %s" % e
         write_status(_empty_status(
             state=STATE_RUNNING, started_at=_now(), pid=proc.pid,
-            command="all" if not slugs else list(slugs),
-            message="Starting…",
+            command=command, message="Starting…", **extra,
         ))
         return True, (
             "The rebuild has started.  Open the rebuild status page to "

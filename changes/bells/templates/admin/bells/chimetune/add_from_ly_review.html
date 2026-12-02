@@ -1,0 +1,166 @@
+{% extends "admin/base_site.html" %}
+
+{% block title %}Check your .ly file{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+{% if checking %}<meta http-equiv="refresh" content="4">{% endif %}
+<style>
+  .lyadd { max-width: 50em; font-size: 1.2rem; line-height: 1.45; }
+  .lyadd h2 { font-size: 1.5rem; margin: 0 0 0.4em; }
+  .lyadd .box { border: 3px solid #999; padding: 0.8em 1.1em; margin: 1em 0; border-radius: 4px; }
+  .lyadd .box.bad { border-color: #b00; background: #fff3f3; }
+  .lyadd .box.warn { border-color: #c80; background: #fff9e8; }
+  .lyadd .box.good { border-color: #2d7a3a; background: #f3fbf3; }
+  .lyadd .item { margin: 0.9em 0; padding-top: 0.7em; border-top: 1px solid #ddd; }
+  .lyadd .item:first-of-type { border-top: 0; padding-top: 0; }
+  .lyadd .where { font-weight: bold; font-size: 1.25rem; }
+  .lyadd pre.src { background: #f4f4f4; border: 1px solid #ccc; padding: 0.4em 0.7em; margin: 0.4em 0 0;
+                   font-size: 1rem; white-space: pre-wrap; word-break: break-word; }
+  .lyadd .tiny { font-size: 0.95rem; color: #444; }
+  .lyadd label.choice { display: block; font-size: 1.25rem; margin: 0.6em 0; padding: 0.5em 0.7em;
+                        border: 2px solid #bbb; border-radius: 4px; cursor: pointer; }
+  .lyadd label.choice input { transform: scale(1.5); margin-right: 0.8em; }
+  .lyadd input[type=text] { font-size: 1.3rem; padding: 0.35em 0.5em; width: 100%; box-sizing: border-box; }
+  .lyadd .go { font-size: 1.5rem; font-weight: bold; padding: 0.55em 1.4em; cursor: pointer; color: #fff;
+               border: 0; border-radius: 4px; background: #2d7a3a; }
+  .lyadd .go.anyway { background: #b36b00; }
+  .lyadd a.goback { display: inline-block; font-size: 1.5rem; font-weight: bold; padding: 0.55em 1.4em;
+                    background: #417690; color: #fff; text-decoration: none; border-radius: 4px; margin-right: 1em; }
+  .lyadd details { margin-top: 1.5em; font-size: 1rem; }
+  .lyadd details pre { max-height: 22em; overflow: auto; background: #111; color: #eee; padding: 0.7em 1em;
+                       font-size: 0.85rem; white-space: pre-wrap; }
+</style>
+{% endblock %}
+
+{% block content_title %}{% endblock %}
+
+{% block content %}
+<div class="lyadd">
+  <h1>Check your .ly file</h1>
+  <p>File: <b>{{ upload.main }}</b></p>
+  {% if problem %}<div class="box bad"><b>{{ problem }}</b></div>{% endif %}
+
+  {% if checking %}
+  <div class="box">
+    <h2>Checking your file…</h2>
+    <p>LilyPond is going through every bar. This takes about half a minute
+       (longer on a slow Pi). <b>This page refreshes by itself.</b></p>
+  </div>
+  <p><a class="goback" href="{{ form_url }}">Cancel</a></p>
+
+  {% elif check_failed %}
+  <div class="box bad">
+    <h2>The check did not finish</h2>
+    <p>{{ check.message }}</p>
+  </div>
+  <p><a class="goback" href="{{ form_url }}">Go back</a></p>
+
+  {% elif check.errors %}
+  <div class="box bad">
+    <h2>LilyPond cannot read this file</h2>
+    <p>It stopped at the {{ check.errors|length }} thing{{ check.errors|length|pluralize }} below. The tune cannot be made until {{ check.errors|length|pluralize:"it is,they are" }} put right in your file.</p>
+    {% for e in check.errors %}
+    <div class="item">
+      <div class="where">{% if e.line %}Line {{ e.line }}{% if e.col %}, column {{ e.col }}{% endif %}{% else %}The file{% endif %}</div>
+      <div>{{ e.words }}</div>
+      {% if e.text %}<pre class="src">{% if e.line %}{{ e.line }} | {% endif %}{{ e.text }}</pre>{% endif %}
+      {% if e.lily and e.lily != e.words %}<div class="tiny">LilyPond said: {{ e.lily }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p><a class="goback" href="{{ form_url }}">Go back and choose the file again</a></p>
+
+  {% else %}
+  {% if has_things %}
+  <div class="box warn">
+    <h2>{% if check.barchecks %}{{ check.barchecks }} bar{{ check.barchecks|pluralize }} {{ check.barchecks|pluralize:"does not,do not" }} add up{% else %}LilyPond found things to look at{% endif %}</h2>
+    <p>LilyPond could read the file ({{ check.summary.notes }} notes), but it noticed
+       the following. The tune can still be built, but the bars may look wrong
+       on the sheet.</p>
+    {% for p in shown_problems %}
+    <div class="item">
+      <div class="where">{% if p.line %}Line {{ p.line }}{% if p.col %}, column {{ p.col }}{% endif %}{% else %}The file{% endif %}{% if p.kind == "barcheck" %} — bar line in the wrong place{% elif p.kind == "spelling" %} — a note is spelled differently{% endif %}</div>
+      <div>{{ p.words }}</div>
+      {% if p.bar_text %}<div class="tiny" style="margin-top:0.4em;">The bar just before it:</div><pre class="src">{{ p.bar_text }}</pre>
+      {% elif p.text %}<pre class="src">{% if p.line %}{{ p.line }} | {% endif %}{{ p.text }}</pre>{% endif %}
+      {% if p.bar_text and p.text %}<div class="tiny" style="margin-top:0.4em;">The whole line:</div><pre class="src">{{ p.line }} | {{ p.text }}</pre>{% endif %}
+    </div>
+    {% endfor %}
+    {% if more_problems %}<p class="tiny">…and {{ more_problems }} more (see the details at the bottom).</p>{% endif %}
+    {% if check.off_bells %}
+    <div class="item">
+      <div class="where">{{ check.off_bells|length }} note{{ check.off_bells|length|pluralize }} not on the 8 bells</div>
+      <div>These notes are not one of the tower’s 8 bells. They will show as grey crosses and will not sound:</div>
+      <ul>
+      {% for o in check.off_bells %}<li>line {{ o.line }}, column {{ o.col }}: {{ o.name }}</li>{% endfor %}
+      </ul>
+      {% if check.off_advice %}<div class="tiny">{{ check.off_advice }}</div>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="box good">
+    <h2>Your file looks fine</h2>
+    <p>Every bar adds up and every note is on the 8 bells ({{ check.summary.notes }} notes).</p>
+  </div>
+  {% endif %}
+
+  <form method="post">
+    {% csrf_token %}
+    <h2 style="margin-top:1.2em;">The tune</h2>
+    <p style="font-size:1.35rem;margin:0.2em 0;">Title in the menu: <b>{{ tune_title }}</b></p>
+    <input type="hidden" name="tune_title" value="{{ tune_title }}">
+    <p class="tiny">Wrong title? Press <b>Go back</b> and choose the file again.</p>
+
+    {% if matches %}
+    <div class="box warn">
+      <h2>There is already a tune with this name</h2>
+      <p>What should happen? Please choose one.</p>
+      {% for m in matches %}
+      <label class="choice">
+        <input type="radio" name="choice" value="{{ m.replace_value }}" {% if posted_choice == m.replace_value %}checked{% endif %} required>
+        <b>Replace</b> “{{ m.tune.title }}”{% if many_versions %} version {{ m.tune.song_version }}{% endif %} ({% if not many_versions %}version {{ m.tune.song_version }}, {% endif %}{% if m.tune.enable %}shown{% else %}hidden{% endif %}).
+        <span class="tiny">It keeps its place in the menu and stays shown or hidden as it is. Its old .ly is kept as an earlier version you can go back to.</span>
+      </label>
+      {% endfor %}
+      <label class="choice">
+        <input type="radio" name="choice" value="{{ new_value }}" {% if posted_choice == new_value %}checked{% endif %}>
+        <b>Make a new version</b> of “{{ new_version_of.title }}” (it becomes version {{ new_version_of.song_version|add:1 }}).
+        <span class="tiny">The old ones are not touched. The new one is hidden until you switch it on.</span>
+      </label>
+      <label class="choice" style="border-style:dashed;">
+        <input type="hidden" name="enable_sent" value="1">
+        <input type="checkbox" name="enable" value="1">
+        If I make a new version: show it in the menu straight away
+      </label>
+    </div>
+    {% else %}
+    <input type="hidden" name="choice" value="create">
+    <input type="hidden" name="enable_sent" value="1">
+    <label class="choice">
+      <input type="checkbox" name="enable" value="1" checked>
+      Show the new tune in the menu straight away
+    </label>
+    {% endif %}
+
+    <p style="margin-top:1.5em;">
+      <a class="goback" href="{{ form_url }}">Go back</a>
+      <button type="submit" class="go{% if has_things %} anyway{% endif %}" {% if not rebuild_ready %}disabled{% endif %}>
+        {% if has_things %}Build anyway{% else %}Build the tune{% endif %}
+      </button>
+    </p>
+    {% if not rebuild_ready %}<p class="box bad"><b>{{ rebuild_ready_message }}</b></p>{% endif %}
+    {% if rebuild_running %}<p class="tiny">A rebuild is running now; building has to wait for it to finish.</p>{% endif %}
+    <p class="tiny">Building takes a few minutes. It runs in the background and you will see a progress page.</p>
+  </form>
+  {% endif %}
+
+  {% if check.raw %}
+  <details>
+    <summary>Technical details (what LilyPond said)</summary>
+    <pre>{{ check.raw }}</pre>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

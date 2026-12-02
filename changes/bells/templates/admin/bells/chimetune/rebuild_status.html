@@ -17,7 +17,7 @@
 {% endblock %}
 
 {% block content %}
-<h1>Rebuild status</h1>
+{% if not status.upload_token %}<h1>Rebuild status</h1>{% endif %}
 <p>
   <a href="{{ changelist_url }}">Back to tunes</a>
   {% if rebuild_ready %}
@@ -47,7 +47,7 @@
   <tbody>
   {% for row in status.tunes %}
     <tr>
-      <td>{{ row.title }}</td>
+      <td>{% if row.admin_url %}<a href="{{ row.admin_url }}">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}</td>
       <td>{{ row.slug }}</td>
       <td class="{% if row.status == 'ok' %}chime-ok{% elif row.status == 'failed' %}chime-failed{% elif row.status == 'running' %}chime-running{% endif %}">
         {% if row.status == 'ok' %}OK{% elif row.status == 'failed' %}FAILED{% elif row.status == 'running' %}Building…{% elif row.status == 'pending' %}Waiting{% else %}{{ row.status }}{% endif %}
@@ -58,6 +58,16 @@
   {% endfor %}
   </tbody>
 </table>
+{% endif %}
+
+{% if upload_review_url and finished and not running %}
+<p style="font-size:1.15em;margin-top:1em;">
+  {% for row in status.tunes %}{% if row.status == 'failed' %}
+  <a href="{{ upload_review_url }}"
+     style="display:inline-block;font-size:1.2rem;padding:0.4em 1em;font-weight:bold;background:#417690;color:#fff;text-decoration:none;border-radius:4px;">
+    Go back and try again</a>
+  {% endif %}{% endfor %}
+</p>
 {% endif %}
 
 {% if log_tail %}

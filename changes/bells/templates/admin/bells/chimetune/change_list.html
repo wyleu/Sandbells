@@ -1,6 +1,18 @@
 {% extends "admin/change_list.html" %}
 
 {% block content %}
+<div class="module" style="padding:1em 1.2em;margin-bottom:1em;border:2px solid #2d7a3a;background:#f6fbf6;">
+  <h2 style="margin-top:0;">Add a tune from a .ly file</h2>
+  <p style="font-size:1.05em;max-width:46em;">
+    Choose a LilyPond file from your computer. It is checked bar by bar
+    first, then made into a tune on this Pi.
+  </p>
+  <a href="{{ add_from_ly_url }}"
+     style="display:inline-block;font-size:1.35rem;padding:0.45em 1.1em;font-weight:bold;
+            background:#2d7a3a;color:#fff;text-decoration:none;border-radius:4px;">
+    Add tune from .ly
+  </a>
+</div>
 <div class="module" style="padding:1em 1.2em;margin-bottom:1em;border:2px solid #417690;background:#f8fbff;">
   <h2 style="margin-top:0;">Rebuild all tunes</h2>
   <p style="font-size:1.05em;max-width:46em;">

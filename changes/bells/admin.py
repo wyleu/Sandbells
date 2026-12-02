@@ -58,7 +58,8 @@ from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from . import chimes as chime_files
-from . import chime_catalogue, chime_marker, chime_midi, chime_notemap, chime_rebuild
+from . import (chime_catalogue, chime_lyupload, chime_marker, chime_midi,
+               chime_notemap, chime_rebuild)
 from .models import (
     ChimeTune, ChimePage, ChimeOutputs, ChimeLyVersion, CHIME_LY_TIME_FORMAT,
     ChimeBook, ChimeSong, ChimeSheetImage,
@@ -258,6 +259,12 @@ class ChimeTuneAdmin(admin.ModelAdmin):
             path("rebuild-status/",
                  self.admin_site.admin_view(self.rebuild_status_view),
                  name="bells_chimetune_rebuild_status"),
+            path("add-from-ly/",
+                 self.admin_site.admin_view(self.add_from_ly_view),
+                 name="bells_chimetune_add_from_ly"),
+            path("add-from-ly/<str:token>/",
+                 self.admin_site.admin_view(self.add_from_ly_review_view),
+                 name="bells_chimetune_add_from_ly_review"),
             path("<int:tune_pk>/rebuild/",
                  self.admin_site.admin_view(self.rebuild_one_view),
                  name="bells_chimetune_rebuild_one"),
@@ -274,6 +281,7 @@ class ChimeTuneAdmin(admin.ModelAdmin):
             "rebuild_running": chime_rebuild.job_is_running(),
             "rebuild_all_url": reverse("admin:bells_chimetune_rebuild_all"),
             "rebuild_status_url": reverse("admin:bells_chimetune_rebuild_status"),
+            "add_from_ly_url": reverse("admin:bells_chimetune_add_from_ly"),
         }
         if tune is not None:
             ctx["rebuild_this_url"] = reverse(
@@ -319,7 +327,8 @@ class ChimeTuneAdmin(admin.ModelAdmin):
         ctx = {
             **self.admin_site.each_context(request),
             **self._rebuild_context(),
-            "title": "Rebuild status",
+            "title": ("Adding a tune from a .ly file"
+                      if status.get("upload_token") else "Rebuild status"),
             "opts": self.model._meta,
             "status": status,
             "running": chime_rebuild.job_is_running(status),
@@ -327,8 +336,109 @@ class ChimeTuneAdmin(admin.ModelAdmin):
             "log_tail": chime_rebuild.log_tail(),
             "changelist_url": reverse("admin:bells_chimetune_changelist"),
         }
+        token = status.get("upload_token")
+        if chime_lyupload.valid_token(token):
+            ctx["upload_review_url"] = reverse(
+                "admin:bells_chimetune_add_from_ly_review", args=[token])
         return TemplateResponse(
             request, "admin/bells/chimetune/rebuild_status.html", ctx)
+
+    # ---- Add a tune from a .ly file (chime_lyupload) ----
+
+    def _lyupload_context(self, title):
+        return {
+            **self._rebuild_context(),
+            "title": title,
+            "opts": self.model._meta,
+            "changelist_url": reverse("admin:bells_chimetune_changelist"),
+        }
+
+    def add_from_ly_view(self, request):
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        ctx = self._lyupload_context("Add a tune from a .ly file")
+        ctx["typed_title"] = ""
+        if request.method == "POST" and ctx["rebuild_ready"]:
+            ctx["typed_title"] = request.POST.get("tune_title", "")
+            upload = request.FILES.get("ly")
+            try:
+                if upload is None:
+                    raise chime_lyupload.UploadError(
+                        "Please choose the .ly file to add (the big Choose file button).")
+                extras = [(f.name, f.read(chime_lyupload.MAX_LY_BYTES + 1))
+                          for f in request.FILES.getlist("extras") if f.name]
+                token = chime_lyupload.create_upload(
+                    upload.name, upload.read(chime_lyupload.MAX_LY_BYTES + 1),
+                    extras, ctx["typed_title"])
+            except chime_lyupload.UploadError as e:
+                ctx["problem"] = str(e)
+            else:
+                started, msg = chime_lyupload.start_check(token)
+                if not started:
+                    ctx["problem"] = msg
+                else:
+                    return HttpResponseRedirect(reverse(
+                        "admin:bells_chimetune_add_from_ly_review", args=[token]))
+        return TemplateResponse(
+            request, "admin/bells/chimetune/add_from_ly.html", ctx)
+
+    def add_from_ly_review_view(self, request, token):
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        form_url = reverse("admin:bells_chimetune_add_from_ly")
+        try:
+            upload = chime_lyupload.read_upload(token)
+        except chime_lyupload.UploadError:
+            upload = None
+        if upload is None:
+            self.message_user(
+                request, "That file is not waiting here any more. Please add it again.",
+                messages.ERROR)
+            return HttpResponseRedirect(form_url)
+        check = chime_lyupload.check_state(token)
+        done = check.get("state") == chime_lyupload.CHECK_STATE_DONE
+        buildable = done and check.get("ok")
+        title = chime_lyupload.clean_title(
+            request.POST.get("tune_title") or upload["title"])
+        matches = chime_lyupload.find_matches(title)
+        newest = max(matches, key=lambda t: (t.song_version, t.pk), default=None)
+        ctx = self._lyupload_context("Check your .ly file")
+        if request.method == "POST":
+            if not buildable:
+                raise PermissionDenied
+            enable = (request.POST.get("enable") == "1"
+                      if request.POST.get("enable_sent") else None)
+            try:
+                chime_lyupload.make_plan(
+                    token, title, request.POST.get("choice", ""), enable)
+            except chime_lyupload.UploadError as e:
+                ctx["problem"] = str(e)
+            else:
+                started, msg = chime_lyupload.start_build(token)
+                if started:
+                    self.message_user(request, msg, messages.SUCCESS)
+                    return HttpResponseRedirect(
+                        reverse("admin:bells_chimetune_rebuild_status"))
+                ctx["problem"] = msg
+        problems = check.get("problems", [])
+        ctx.update(
+            token=token, upload=upload, check=check, checking=(
+                check.get("state") == chime_lyupload.CHECK_STATE_CHECKING),
+            check_failed=check.get("state") == chime_lyupload.CHECK_STATE_FAILED,
+            buildable=buildable, form_url=form_url, tune_title=title,
+            matches=[{"tune": t, "pk": t.pk,
+                      "replace_value": "replace:%d" % t.pk}
+                     for t in matches],
+            new_version_of=newest,
+            new_value=("new:%d" % newest.pk) if newest else "",
+            many_versions=len(matches) > 1,
+            shown_problems=problems[:chime_lyupload.MAX_SHOWN_PROBLEMS],
+            more_problems=max(len(problems) - chime_lyupload.MAX_SHOWN_PROBLEMS, 0),
+            has_things=bool(problems or check.get("off_bells")),
+            posted_choice=request.POST.get("choice", ""),
+        )
+        return TemplateResponse(
+            request, "admin/bells/chimetune/add_from_ly_review.html", ctx)
 
     def ly_revert_view(self, request, tune_pk, version_pk):
         if request.method != "POST":
