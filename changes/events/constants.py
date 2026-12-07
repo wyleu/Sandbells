@@ -517,7 +517,8 @@ HEADS_WHY = {1: "not an active head", 2: "tower not quiet: strokes in progress",
              3: "survey running", 4: "old head has no threshold", 5: "too fast",
              6: "at limit", 7: "laser is off", 8: "laser current over its limit",
              9: "busy", 10: "timeout", 11: "head gone", 12: "low memory",
-             13: "bad command", 127: "refused"}
+             13: "bad command",
+             24: "laser test head: no PT side", 127: "refused"}
 HEADS_TOWER_QUIET = "inactive"  # what align.js calls a quiet tower
 HEADS_TOWER_BUSY = "active"
 # the page's trace from MIDI: one sample per report (beam low if any low

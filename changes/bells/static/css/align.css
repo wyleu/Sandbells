@@ -200,3 +200,5 @@ button.nudge:disabled { opacity: 0.4; cursor: default; }
 
 .hint { margin-top: 0.4rem; font-size: 0.9rem; color: #ffd978; }
 .hint:empty { display: none; }
+/* a laser test head (laser side only): no trace, threshold or PT readings */
+.card.lasertest .ptside { display: none; }

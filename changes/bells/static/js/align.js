@@ -23,8 +23,11 @@
   "use strict";
 
   var SCHEMA = "sand.panel/v1";
-  var ACTIVE = ["head_new", "head_old"];
-  var NO_THRESHOLD = ["head_old"];
+  var ACTIVE = ["head_new", "head_old", "head_laser"];
+  var NO_THRESHOLD = ["head_old", "head_laser"];
+  var LASER_TEST = ["head_laser"];  // laser side only: laser current and drive, nothing else
+  var LASER_TEST_HINT = "Laser test: this head has only its laser side built. " +
+    "Laser current and drive (\u2212 / +) work here; it gives no strokes.";
   var HELLO_MS = 5000;           // a plain frame so the Pico knows we are alive
   var SILENT_MS = 20000;         // heartbeats heard, then nothing: dead link
   var CONNECT_MS = 5000;         // an address that never opens: try the next
@@ -92,6 +95,7 @@
   function kindWord(kind) {
     if (kind === "head_new") return "new head";
     if (kind === "head_old") return "old head";
+    if (kind === "head_laser") return "laser test";
     if (kind === "trigger") return "trigger plug";
     if (kind === "loopback") return "loopback plug";
     if (kind === "no_board" || kind === "unknown" || kind === "") return "nothing found";
@@ -101,6 +105,7 @@
   function kindShort(kind) {
     if (kind === "head_new") return "new";
     if (kind === "head_old") return "old";
+    if (kind === "head_laser") return "laser";
     if (kind === "no_board" || kind === "unknown" || kind === "") return "?";
     return kind;
   }
@@ -149,7 +154,7 @@
 
     var body = el("div", "body");
     var left = el("div", "left");
-    card.canvas = el("canvas", "scope");
+    card.canvas = el("canvas", "scope ptside");
     card.canvas.setAttribute("aria-label", "comparator output, last two seconds");
     left.appendChild(card.canvas);
     card.hint = el("div", "hint", "");
@@ -165,6 +170,7 @@
     card.thrR = readout("Threshold duty");
     card.drvR = readout("Laser drive duty");
     card.pt = readout("PT level (Orange/White)");
+    card.rb.box.className = card.thrR.box.className = card.pt.box.className = "ptside";
     r.appendChild(card.ma.box);
     r.appendChild(card.rb.box);
     r.appendChild(card.thrR.box);
@@ -179,6 +185,7 @@
     card.midB.title = "Threshold to mid-range (32768 with the default limits)";
     card.midB.addEventListener("click", function () { nudge(card, "thr_mid", true); });
     card.thrB.box.appendChild(card.midB);
+    card.thrB.box.className += " ptside";
     card.drvB = pair(card, "drive", "Laser drive");
     n.appendChild(card.thrB.box);
     n.appendChild(card.drvB.box);
@@ -240,9 +247,11 @@
     var active = inList(kind, ACTIVE);
     var watching = S.want === card.ch;
     card.kindEl.textContent = kindWord(kind);
-    card.root.className = "card" + (watching ? " watching" : " off") + (active ? "" : " inactive");
+    var laserTest = inList(kind, LASER_TEST);
+    card.root.className = "card" + (watching ? " watching" : " off") + (active ? "" : " inactive") +
+      (laserTest ? " lasertest" : "");
     card.stateEl.textContent = !active ? "not active" : (watching ? "watching" : "not watching");
-    card.hint.textContent = active ? "" :
+    card.hint.textContent = laserTest ? LASER_TEST_HINT : active ? "" :
       "Nothing to watch or adjust: this channel is " + kindWord(kind) + ". Pick a head marked with a green dot.";
     var quiet = S.tower === "inactive";
     var noThr = inList(kind, NO_THRESHOLD);
@@ -707,6 +716,7 @@
   function start(cfg) {
     for (var k in cfg) if (cfg.hasOwnProperty(k)) CFG[k] = cfg[k];
     if (CFG.activeKinds) ACTIVE = CFG.activeKinds;
+    if (CFG.laserTestKinds) LASER_TEST = CFG.laserTestKinds;
     S.sel = storedHead();                       // #head=N, else sessionStorage, else the first active head
     setInterval(drawAll, DRAW_MS);
     window.addEventListener("hashchange", function () {

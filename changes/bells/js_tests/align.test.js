@@ -524,3 +524,36 @@ test("USB: says what is missing; no commands go out until the port is there", ()
   r.xhrs[2].reply(500, {});
   assert.match(r.ids["align-link"].textContent, /poll failed \(500\)/);
 });
+
+test("a laser test head (laser side only): a plain word, laser current and drive, nothing that needs the PT", () => {
+  const r = rig({ activeKinds: ["head_new", "head_old", "head_laser"], laserTestKinds: ["head_laser"] });
+  const s = r.sockets[0];
+  s.open();
+  const kinds = ["head_laser", "head_new", "empty", "empty"];
+  s.recv(r.msg("align_info", { kinds, tower: "inactive", pt: { ch: 1, gp: 27 } }));
+  assert.deepEqual(r.sel(), ["1"]);                    // it is an active head: on show and watched
+  assert.deepEqual(r.scopes(s), ["1:true"]);
+  const card = r.cards()[0];
+  assert.match(card.className, /\blasertest\b/);
+  assert.equal(r.text(card, "kind")[0].textContent, "laser test");
+  assert.match(r.text(card, "hint")[0].textContent, /^Laser test: /);
+  s.recv(r.msg("align", { ch: 1, n: 16, dt: 20, bits: "ffff", ma: 6.2, ma_on: 24.8,
+                          rb: null, thr: null, drv: 16384, pt: null, tower: "inactive", busy: false }));
+  assert.equal(r.text(card, "val")[0].textContent, "6.2 mA");
+  assert.equal(r.text(card, "sub")[0].textContent, "while on 24.8 mA");
+  assert.equal(r.text(card, "val")[3].textContent, "25.0 %");        // drive duty
+  // the trace, threshold readouts and buttons and the PT level are marked PT-side (hidden by the CSS)
+  const pts = card.find((e) => / ?ptside\b/.test(e.className));
+  assert.ok(pts.some((e) => e.tag === "canvas"), "trace");
+  assert.equal(pts.filter((e) => e.tag === "div").length, 4, "readback, threshold duty, PT level, threshold buttons");
+  assert.equal(r.buttons(card, "+")[0].disabled, true);              // threshold + (and hidden)
+  const drvUp = r.buttons(card, "+")[1];
+  assert.equal(drvUp.disabled, false);
+  drvUp.click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 1, drive: 1 });
+  // a full head on ch2 is unchanged
+  r.tabs()[1].click();
+  const c2 = r.cards().find((c) => c.attrs["data-ch"] === "2");
+  assert.doesNotMatch(c2.className, /lasertest/);
+  assert.equal(r.text(c2, "kind")[0].textContent, "new head");
+});

@@ -15,9 +15,12 @@ import json
 
 from events.constants import CONCENTRATOR_FAMILY
 
-# survey kinds with a laser AND a sensor fitted and allowed to be driven
-# (sandswing align_scope.ACTIVE_KINDS).  Not: empty, trigger, loopback, fault.
-ACTIVE_KINDS = ("head_new", "head_old")
+# survey kinds with a laser fitted and allowed to be driven (sandswing
+# align_scope.ACTIVE_KINDS).  Not: empty, trigger, loopback, fault.
+ACTIVE_KINDS = ("head_new", "head_old", "head_laser")
+# a laser test head: laser side only, no PT / LM393 yet (sandswing
+# align_scope.LASER_TEST_KINDS).  The page shows laser current and drive only.
+LASER_TEST_KINDS = ("head_laser",)
 KEEPALIVE_MS = 2000          # page -> Pico scope keep-alive (Pico stops after 10 s)
 WINDOW_MS = 2000             # width of the rolling trace
 VIA_WS = "ws"
@@ -70,7 +73,8 @@ def page_config(inst, via=VIA_WS, serial_urls=None):
     from events import constants as EC
     cfg = {"id": inst.get("id", ""), "name": inst.get("name", ""),
            "wsUrls": ws_urls(inst), "keepAliveMs": KEEPALIVE_MS,
-           "windowMs": WINDOW_MS, "activeKinds": list(ACTIVE_KINDS), "via": via}
+           "windowMs": WINDOW_MS, "activeKinds": list(ACTIVE_KINDS),
+           "laserTestKinds": list(LASER_TEST_KINDS), "via": via}
     if serial_urls:
         cfg["serial"] = dict(serial_urls, pollMs=EC.SERIAL_HEADS_POLL_MS,
                              liveMs=EC.SERIAL_HEADS_LIVE_MS)

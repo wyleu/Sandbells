@@ -37,10 +37,23 @@ class AlignHelperTests(SimpleTestCase):
         self.assertEqual(align.pick(NO_CONCENTRATOR), (None, None))
 
     def test_active_kinds_match_the_pico(self):
-        # sandswing src/align_scope.py ACTIVE_KINDS: a laser AND a sensor fitted
-        self.assertEqual(align.ACTIVE_KINDS, ("head_new", "head_old"))
+        # sandswing src/align_scope.py ACTIVE_KINDS: a laser fitted (and a
+        # sensor, except the laser test head, which has the laser side only)
+        self.assertEqual(align.ACTIVE_KINDS, ("head_new", "head_old", "head_laser"))
+        self.assertEqual(align.LASER_TEST_KINDS, ("head_laser",))
         for kind in ("empty", "trigger", "loopback", "fault", "unknown"):
             self.assertNotIn(kind, align.ACTIVE_KINDS)
+
+    def test_page_config_names_the_laser_test_kind(self):
+        cfg = align.page_config(FARM[1])
+        self.assertEqual(cfg["activeKinds"], ["head_new", "head_old", "head_laser"])
+        self.assertEqual(cfg["laserTestKinds"], ["head_laser"])
+
+    def test_the_laser_test_refusal_reads_plainly(self):
+        # sandswing heads_cc.WHY: "laser test head" -> 24
+        from events import constants as EC
+        self.assertEqual(EC.HEADS_WHY[24], "laser test head: no PT side")
+
 
     def test_page_config_carries_every_address(self):
         cfg = align.page_config(FARM[1])

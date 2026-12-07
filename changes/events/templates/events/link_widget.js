@@ -33,7 +33,7 @@
   };
   /* survey kinds (sandswing socket_classify / panel states) -> short words */
   var KIND_WORDS = {
-    head_new: "new head", head_old: "old head", loopback: "loopback",
+    head_new: "new head", head_old: "old head", head_laser: "laser test", loopback: "loopback",
     trigger: "trigger", empty: "empty", fault: "FAULT", no_board: "no board",
     unknown: "?", examining: "checking", surveying: "checking", response: "stroke"
   };
