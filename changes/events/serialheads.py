@@ -56,6 +56,11 @@ def check_command(doc):
     out = {"cmd": C.SERIAL_CMD_NAME}
     if doc.get("info") is True:
         out["info"] = True
+    elif "lasers" in doc:
+        # every laser off / on (sandswing tune.Tuner.lasers_off / lasers_on): no ch
+        if not isinstance(doc["lasers"], bool) or len(doc) != 2:
+            raise ValueError("bad lasers")
+        out["lasers"] = doc["lasers"]
     else:
         ch = doc.get("ch")
         if not _int(ch) or not 1 <= ch <= C.SERIAL_CMD_MAX_CH:
@@ -65,12 +70,17 @@ def check_command(doc):
             if not isinstance(doc["scope"], bool):
                 raise ValueError("bad scope")
             out["scope"] = doc["scope"]
+        elif "laser" in doc:
+            # one head's laser off / on (sandswing tune.Tuner.laser_off / laser_on)
+            if not isinstance(doc["laser"], bool):
+                raise ValueError("bad laser")
+            out["laser"] = doc["laser"]
         elif "thr_mid" in doc:
             if doc["thr_mid"] is not True:
                 raise ValueError("bad thr_mid")
             out["thr_mid"] = True
         else:
-            for key in ("thr", "drive"):
+            for key in ("thr", "drive", "drive10"):
                 if key in doc:
                     v = doc[key]
                     if not _int(v) or v not in (-1, 1):

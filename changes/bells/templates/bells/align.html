@@ -24,9 +24,11 @@
     </div>
   </header>
 
-  <p id="align-note">Live adjustments only: they are <strong>not saved</strong> to settings.json,
+  <p id="align-note">Live adjustments only (the −, +, ±10 % and laser on / off buttons): they are <strong>not saved</strong> to settings.json,
     and a reboot returns the head to its saved values.
     {% if cfg %}<a id="align-ptlog" href="{{ cfg.serial.logUrl }}?days=7">PT level log (CSV, last 7 days)</a>{% endif %}</p>
+
+  <div id="align-lasers" aria-label="every laser"></div>
 
   <nav id="align-heads" role="tablist" aria-label="heads"></nav>
 

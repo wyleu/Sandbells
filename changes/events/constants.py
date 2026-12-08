@@ -457,7 +457,8 @@ SERIAL_CMD_SOCK_MODE = 0o660    # gunicorn and ingest_serial both run as sandbel
 SERIAL_CMD_MAX_B = 256          # one command (sandswing align_scope.MSG_MAX_B)
 SERIAL_CMD_QUEUE_MAX_B = 2048   # bytes waiting for the port; more: dropped (counted)
 SERIAL_CMD_NAME = "align"       # the only command the page may send
-SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid")   # align_scope._KEYS
+SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
+                   "drive10", "laser", "lasers")                     # align_scope._KEYS
 SERIAL_CMD_MAX_CH = 16          # a channel number above this is refused here already
 SERIAL_HEADS_PATH = "/run/sandbells-ingest/serial_heads.json"
 SERIAL_HEADS_ENV = "SANDBELLS_SERIAL_HEADS"
@@ -512,7 +513,9 @@ HEADS_FLAG_BROKE = 2
 HEADS_FLAG_BUSY = 4
 HEADS_FLAG_QUIET = 8
 HEADS_FLAG_SCOPE = 16
-HEADS_WHAT = {1: "thr", 2: "drive", 3: "scope", 4: "bad", 5: "thr_mid"}
+HEADS_WHAT = {1: "thr", 2: "drive", 3: "scope", 4: "bad", 5: "thr_mid",
+              # 6-13: the line-up and chatter test (main only)
+              14: "drive10", 15: "laser_on", 16: "laser_off", 17: "lasers_on", 18: "lasers_off"}
 HEADS_WHY = {1: "not an active head", 2: "tower not quiet: strokes in progress",
              3: "survey running", 4: "old head has no threshold", 5: "too fast",
              6: "at limit", 7: "laser is off", 8: "laser current over its limit",

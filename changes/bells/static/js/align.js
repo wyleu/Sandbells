@@ -17,6 +17,12 @@
  * the Pico's readings and acks come back as MIDI CC, decoded by ingest_midi
  * into the same align / align_ack docs, and the page polls them
  * (CFG.serial.pollUrl, with the head kinds from the serial heartbeat).
+ *
+ * Lasers: "All lasers OFF" / "All lasers ON" above the head buttons, and a
+ * "Turn laser OFF / ON" button on each head (sandswing align "lasers" /
+ * "laser"; on puts back the drive the head had).  Live only, like the
+ * nudges: a reboot of the concentrator lights every head again.  Which
+ * lasers are off comes from the acks and the heartbeat's lasers_off.
  * Plain ES5 for Luakit/WebKit on a Pi 3.
  */
 (function () {
@@ -36,6 +42,12 @@
   var VREF = 3.3;
   var STORE_KEY = "sandheadsHead";   // sessionStorage; the URL hash is #head=N
   var MAX_HEADS = 16;
+  // an on / off just acked wins over a heartbeat older than this (the
+  // serial heartbeat comes every 10 s; sandswing serial_status.SERIAL_PERIOD_S)
+  var LASER_HB_GRACE_MS = 15000;
+  var ALL_ACK_MS = 5000;         // a refusal this soon after an all on / off press is about it
+  var OFF_WORD = "OFF";
+  var BIG_STEP_LABEL = "10 %";   // sandswing tune.LASER_BIG_STEP_PCT (align "drive10")
 
   var CFG = { wsUrls: [], keepAliveMs: 2000, windowMs: 2000, via: "ws" };
   var S = {
@@ -45,6 +57,8 @@
     sel: 0,                      // the head on show (1-based), active or not
     want: 0,                     // the head being watched: sel when it is active, else none
     shown: 0, cards: {},
+    off: {}, offAt: {},          // ch -> laser switched off; when an ack last said so
+    allMsg: null, allState: null, allAt: 0,
     after: 0, midiAfter: 0, pollTimer: null, polling: false, serialUp: false
   };
 
@@ -125,19 +139,31 @@
     return { box: d, val: v, sub: s };
   }
 
-  function pair(card, key, name) {
+  function pair(card, key, name, bigKey) {
     var box = el("div", "pair");
     box.appendChild(el("span", "name", name));
     var dn = el("button", "nudge", "−");
     var up = el("button", "nudge", "+");
+    var p = { box: box, dn: dn, up: up, bigDn: null, bigUp: null };
     dn.type = up.type = "button";
     dn.title = name + " down";
     up.title = name + " up";
     dn.addEventListener("click", function () { nudge(card, key, -1, dn, up); });
     up.addEventListener("click", function () { nudge(card, key, 1, dn, up); });
+    if (bigKey) {                                 // −10 %  −  +  +10 %
+      p.bigDn = el("button", "nudge big", "−" + BIG_STEP_LABEL);
+      p.bigUp = el("button", "nudge big", "+" + BIG_STEP_LABEL);
+      p.bigDn.type = p.bigUp.type = "button";
+      p.bigDn.title = name + " down to the next 10 %";
+      p.bigUp.title = name + " up to the next 10 %";
+      p.bigDn.addEventListener("click", function () { nudge(card, bigKey, -1); });
+      p.bigUp.addEventListener("click", function () { nudge(card, bigKey, 1); });
+      box.appendChild(p.bigDn);
+    }
     box.appendChild(dn);
     box.appendChild(up);
-    return { box: box, dn: dn, up: up };
+    if (bigKey) box.appendChild(p.bigUp);
+    return p;
   }
 
   function makeCard(ch) {
@@ -186,9 +212,14 @@
     card.midB.addEventListener("click", function () { nudge(card, "thr_mid", true); });
     card.thrB.box.appendChild(card.midB);
     card.thrB.box.className += " ptside";
-    card.drvB = pair(card, "drive", "Laser drive");
+    card.drvB = pair(card, "drive", "Laser drive", "drive10");
+    // this head's laser off / back on (on: the drive it had)
+    card.laserB = el("button", "laserbtn turn-off", "Turn laser " + OFF_WORD);
+    card.laserB.type = "button";
+    card.laserB.addEventListener("click", function () { laserPress(card); });
     n.appendChild(card.thrB.box);
     n.appendChild(card.drvB.box);
+    n.appendChild(card.laserB);
     right.appendChild(n);
     body.appendChild(right);
     root.appendChild(body);
@@ -218,10 +249,16 @@
         b.appendChild(el("span", "dot", ""));
         b.appendChild(el("span", "num", String(ch)));
         b.appendChild(el("span", "kw", kindShort(kindOf(ch))));
+        if (act && S.off[ch]) {
+          b.className += " laseroff";
+          b.title += ": laser off";
+          b.appendChild(el("span", "offw", OFF_WORD));
+        }
         b.addEventListener("click", function () { select(ch, true); });
         bar.appendChild(b);
       })(ch);
     }
+    showOffState();
   }
 
   /* the one panel on show */
@@ -248,8 +285,9 @@
     var watching = S.want === card.ch;
     card.kindEl.textContent = kindWord(kind);
     var laserTest = inList(kind, LASER_TEST);
+    var dark = active && !!S.off[card.ch];
     card.root.className = "card" + (watching ? " watching" : " off") + (active ? "" : " inactive") +
-      (laserTest ? " lasertest" : "");
+      (laserTest ? " lasertest" : "") + (dark ? " laseroff" : "");
     card.stateEl.textContent = !active ? "not active" : (watching ? "watching" : "not watching");
     card.hint.textContent = laserTest ? LASER_TEST_HINT : active ? "" :
       "Nothing to watch or adjust: this channel is " + kindWord(kind) + ". Pick a head marked with a green dot.";
@@ -257,12 +295,18 @@
     var noThr = inList(kind, NO_THRESHOLD);
     var busy = card.locked || !quiet || !active;
     card.thrB.dn.disabled = card.thrB.up.disabled = card.midB.disabled = busy || noThr;
-    card.drvB.dn.disabled = card.drvB.up.disabled = busy;
+    // a laser that is off takes no drive change (the Pico says "laser is off")
+    card.drvB.dn.disabled = card.drvB.up.disabled = busy || dark;
+    card.drvB.bigDn.disabled = card.drvB.bigUp.disabled = busy || dark;
+    // off always goes through; on waits for a quiet tower on the Pico, which says so
+    card.laserB.disabled = card.locked || !active;
+    card.laserB.textContent = "Turn laser " + (dark ? "ON" : OFF_WORD);
+    card.laserB.className = "laserbtn " + (dark ? "turn-on" : "turn-off");
     card.thrB.box.title = noThr ? "old heads have no threshold" : "";
     card.thrR.val.textContent = noThr ? "n/a" : (active ? pct(card.thr) : "—");
     card.thrR.sub.textContent = card.thr === null || noThr || !active ? "" : String(card.thr);
-    card.drvR.val.textContent = active ? pct(card.drv) : "—";
-    card.drvR.sub.textContent = card.drv === null || !active ? "" : String(card.drv);
+    card.drvR.val.textContent = !active ? "—" : (dark ? OFF_WORD : pct(card.drv));
+    card.drvR.sub.textContent = card.drv === null || !active || dark ? "" : String(card.drv);
   }
 
   function refreshAll() {
@@ -403,6 +447,105 @@
     setTimeout(function () { card.locked = false; refreshCard(card); }, PRESS_LOCK_MS);
   }
 
+  /* ---- lasers off / on ----------------------------------------------------- */
+
+  function setOff(ch, v) {
+    S.off[ch] = !!v;
+    S.offAt[ch] = Date.now();
+  }
+
+  /* the Pico's list of switched-off lasers (heartbeat / align_info); absent:
+     older firmware, nothing known.  A channel acked lately keeps its ack. */
+  function takeOffList(list) {
+    if (!list || typeof list.length !== "number") return;
+    var now = Date.now(), changed = false;
+    for (var ch = 1; ch <= MAX_HEADS; ch++) {
+      if (now - (S.offAt[ch] || 0) < LASER_HB_GRACE_MS) continue;
+      var v = inList(ch, list);
+      if (!!S.off[ch] !== v) { S.off[ch] = v; changed = true; }
+    }
+    if (changed) { renderTabs(); refreshAll(); }
+  }
+
+  function showOffState() {
+    if (!S.allState) return;
+    var offs = [];
+    for (var ch = 1; ch <= S.kinds.length; ch++) if (S.off[ch] && isActive(ch)) offs.push(ch);
+    S.allState.textContent = offs.length ? "Laser off on head " + offs.join(", ") : "";
+  }
+
+  function allMsg(text, refused) {
+    if (!S.allMsg) return;
+    S.allMsg.textContent = text;
+    S.allMsg.className = "allmsg" + (refused ? " refused" : "");
+  }
+
+  function allPress(on) {
+    if (!send({ cmd: "align", lasers: on })) {
+      allMsg("Not connected to the concentrator.", true);
+      return;
+    }
+    S.allAt = Date.now();
+    allMsg(on ? "Turning every laser on…" : "Turning every laser off…", false);
+  }
+
+  function laserPress(card) {
+    var on = !!S.off[card.ch];                   // off now: this press turns it on
+    if (!send({ cmd: "align", ch: card.ch, laser: on })) {
+      setMsg(card, "Not connected to the concentrator.", true);
+      return;
+    }
+    setMsg(card, on ? "Turning the laser on…" : "Turning the laser off…", false);
+    card.locked = true;
+    refreshCard(card);
+    setTimeout(function () { card.locked = false; refreshCard(card); }, PRESS_LOCK_MS);
+  }
+
+  /* the two big buttons above the head buttons (#align-lasers) */
+  function makeLasersBar() {
+    var bar = $("align-lasers");
+    if (!bar) return;
+    bar.innerHTML = "";
+    var off = el("button", "allbtn all-off", "All lasers " + OFF_WORD);
+    var on = el("button", "allbtn all-on", "All lasers ON");
+    off.type = on.type = "button";
+    off.title = "Every laser off now (live, not saved: a reboot turns them on)";
+    on.title = "Every laser that was switched off back on, each at the drive it had";
+    off.addEventListener("click", function () { allPress(false); });
+    on.addEventListener("click", function () { allPress(true); });
+    S.allState = el("span", "allstate", "");
+    S.allMsg = el("span", "allmsg", "");
+    bar.appendChild(off);
+    bar.appendChild(on);
+    bar.appendChild(S.allState);
+    bar.appendChild(S.allMsg);
+  }
+
+  function onLasersAck(b) {
+    var allOff = b.what === "lasers_off";
+    if (b.ok) {
+      for (var ch = 1; ch <= S.kinds.length; ch++) setOff(ch, allOff);
+      allMsg(allOff ? "Every laser is off (live, not saved: a reboot turns them on)." :
+             "Every laser is back on, each at the drive it had.", false);
+    } else {
+      allMsg("Not changed: " + b.why, true);
+    }
+    renderTabs();
+    refreshAll();
+  }
+
+  function onLaserAck(card, b) {
+    if (b.ok) {
+      setOff(card.ch, b.what === "laser_off");
+      setMsg(card, b.what === "laser_off" ? "Laser off (live, not saved)." :
+             "Laser on at " + pct(b.drv) + " (live, not saved).", false);
+    } else {
+      setMsg(card, "Not changed: " + b.why, true);
+    }
+    renderTabs();
+    refreshCard(card);
+  }
+
   function keepAlive() {
     var now = Date.now();
     if (S.want) {
@@ -462,13 +605,25 @@
     var b = m.body || {};
     var card = S.cards[b.ch];
     setTower(b.tower);
-    if (b.what === "bad") return;
+    if (b.what === "bad") {
+      // an all on / off the concentrator did not take (older firmware) must not vanish
+      if (Date.now() - S.allAt < ALL_ACK_MS) allMsg("Not changed: " + (b.why || "refused"), true);
+      return;
+    }
+    if (b.what === "lasers_off" || b.what === "lasers_on") {
+      onLasersAck(b);
+      return;
+    }
     if (!card) return;
     if (b.thr !== undefined) card.thr = b.thr;
     if (b.drv !== undefined) card.drv = b.drv;
     if (b.what === "scope") {
       if (!b.ok && S.want === card.ch) setMsg(card, "Scope off: " + b.why, true);
       refreshCard(card);
+      return;
+    }
+    if (b.what === "laser_on" || b.what === "laser_off") {
+      onLaserAck(card, b);
       return;
     }
     var isThr = b.what === "thr" || b.what === "thr_mid";
@@ -486,6 +641,7 @@
     S.kinds = b.kinds || [];
     S.ptCh = b.pt && b.pt.ch ? b.pt.ch : 0;
     setTower(b.tower);
+    takeOffList(b.lasers_off);
     kindsChanged();
   }
 
@@ -503,6 +659,7 @@
         kindsChanged();
       }
     }
+    takeOffList(b.lasers_off);
   }
 
   function onMessage(ev) {
@@ -718,6 +875,7 @@
     if (CFG.activeKinds) ACTIVE = CFG.activeKinds;
     if (CFG.laserTestKinds) LASER_TEST = CFG.laserTestKinds;
     S.sel = storedHead();                       // #head=N, else sessionStorage, else the first active head
+    makeLasersBar();
     setInterval(drawAll, DRAW_MS);
     window.addEventListener("hashchange", function () {
       var n = 0;

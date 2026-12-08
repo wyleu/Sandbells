@@ -40,7 +40,7 @@ class El {
 function rig(cfg, opts) {
   opts = opts || {};
   const ids = {};
-  for (const id of ["align-main", "align-heads", "align-link", "align-tower"]) { ids[id] = new El("x"); ids[id].id = id; }
+  for (const id of ["align-main", "align-heads", "align-link", "align-tower", "align-lasers"]) { ids[id] = new El("x"); ids[id].id = id; }
   const store = Object.assign({}, opts.store || {});
   const location = { hash: opts.hash || "" };
   const winListeners = {};
@@ -556,4 +556,145 @@ test("a laser test head (laser side only): a plain word, laser current and drive
   const c2 = r.cards().find((c) => c.attrs["data-ch"] === "2");
   assert.doesNotMatch(c2.className, /lasertest/);
   assert.equal(r.text(c2, "kind")[0].textContent, "new head");
+});
+
+/* ---- lasers: every laser off / on, one head's laser off / on, 10 % steps ---- */
+
+const allBtn = (r, label) => r.ids["align-lasers"].find((e) => e.tag === "button" && e.textContent === label)[0];
+const allText = (r, cls) => r.ids["align-lasers"].find((e) => e.className.split(" ")[0] === cls)[0].textContent;
+const laserBtn = (card) => card.find((e) => e.tag === "button" && /\blaserbtn\b/.test(e.className))[0];
+const offTabs = (r) => r.tabs().filter((t) => /\blaseroff\b/.test(t.className)).map((t) => t.attrs["data-ch"]);
+
+function laserRig(cfg) {
+  const r = rig(Object.assign({ activeKinds: ["head_new", "head_old", "head_laser"], laserTestKinds: ["head_laser"] },
+                              cfg || {}));
+  const s = r.sockets[0];
+  s.open();
+  s.recv(r.msg("align_info", { kinds: ["head_new", "head_laser", "head_laser", "empty"], tower: "inactive",
+                               lasers_off: [] }));
+  return { r, s };
+}
+
+test("lasers: two big buttons above the heads send every laser off / on; the acks mark every head", () => {
+  const { r, s } = laserRig();
+  assert.ok(allBtn(r, "All lasers OFF") && allBtn(r, "All lasers ON"));
+  allBtn(r, "All lasers OFF").click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", lasers: false });
+  assert.match(allText(r, "allmsg"), /Turning every laser off/);
+  s.recv(r.msg("align_ack", { what: "lasers_off", ch: null, ok: true, why: null, thr: null, drv: null,
+                              tower: "inactive" }));
+  assert.deepEqual(offTabs(r), ["1", "2", "3"]);       // the active heads (the empty socket has no laser to show)
+  assert.equal(r.tabs()[1].find((e) => e.className === "offw")[0].textContent, "OFF");
+  assert.equal(allText(r, "allstate"), "Laser off on head 1, 2, 3");
+  assert.match(allText(r, "allmsg"), /Every laser is off.*not saved/);
+  const c1 = r.cards()[0];
+  assert.equal(r.text(c1, "val")[3].textContent, "OFF");            // the drive readout
+  assert.equal(laserBtn(c1).textContent, "Turn laser ON");
+  assert.match(laserBtn(c1).className, /turn-on/);
+  for (const b of ["−", "+", "−10 %", "+10 %"]) {
+    const btns = r.buttons(c1, b);
+    assert.equal(btns[btns.length - 1].disabled, true, b + " (a laser that is off takes no drive change)");
+  }
+  allBtn(r, "All lasers ON").click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", lasers: true });
+  s.recv(r.msg("align_ack", { what: "lasers_on", ch: null, ok: true, why: null, tower: "inactive" }));
+  assert.deepEqual(offTabs(r), []);
+  assert.equal(allText(r, "allstate"), "");
+  assert.equal(laserBtn(c1).textContent, "Turn laser OFF");
+  assert.equal(r.buttons(c1, "+10 %")[0].disabled, false);
+});
+
+test("lasers: a refused all-on says why in the gold, nothing changes", () => {
+  const { r, s } = laserRig();
+  s.recv(r.msg("align_ack", { what: "lasers_off", ch: null, ok: true, tower: "active" }));
+  allBtn(r, "All lasers ON").click();
+  s.recv(r.msg("align_ack", { what: "lasers_on", ch: null, ok: false,
+                              why: "tower not quiet (active): strokes in progress", tower: "active" }));
+  assert.match(allText(r, "allmsg"), /^Not changed: tower not quiet/);
+  assert.match(r.ids["align-lasers"].find((e) => /\ballmsg\b/.test(e.className))[0].className, /refused/);
+  assert.deepEqual(offTabs(r), ["1", "2", "3"]);
+  // an older concentrator that does not know the command answers "bad"
+  allBtn(r, "All lasers OFF").click();
+  s.recv(r.msg("align_ack", { what: "bad", ch: null, ok: false, why: "unknown key", tower: "inactive" }));
+  assert.equal(allText(r, "allmsg"), "Not changed: unknown key");
+});
+
+test("lasers: each head's own button turns its laser off and back on at the drive it had", () => {
+  const { r, s } = laserRig();
+  const c1 = r.cards()[0];
+  assert.equal(laserBtn(c1).textContent, "Turn laser OFF");
+  laserBtn(c1).click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 1, laser: false });
+  assert.equal(laserBtn(c1).disabled, true);           // one press at a time
+  pressLockOver(r);
+  s.recv(r.msg("align_ack", { what: "laser_off", ch: 1, ok: true, thr: 32768, drv: 0, tower: "inactive" }));
+  assert.equal(r.text(c1, "msg")[0].textContent, "Laser off (live, not saved).");
+  assert.deepEqual(offTabs(r), ["1"]);
+  assert.equal(laserBtn(c1).textContent, "Turn laser ON");
+  laserBtn(c1).click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 1, laser: true });
+  pressLockOver(r);
+  s.recv(r.msg("align_ack", { what: "laser_on", ch: 1, ok: true, thr: 32768, drv: 39321, tower: "inactive" }));
+  assert.equal(r.text(c1, "msg")[0].textContent, "Laser on at 60.0 % (live, not saved).");
+  assert.equal(r.text(c1, "val")[3].textContent, "60.0 %");
+  assert.deepEqual(offTabs(r), []);
+  // refused on: says why, stays off
+  s.recv(r.msg("align_ack", { what: "laser_off", ch: 1, ok: true, drv: 0, tower: "active" }));
+  s.recv(r.msg("align_ack", { what: "laser_on", ch: 1, ok: false, why: "tower not quiet (active): strokes in progress",
+                              drv: 0, tower: "active" }));
+  assert.match(r.text(c1, "msg")[0].textContent, /^Not changed: tower not quiet/);
+  assert.equal(laserBtn(c1).textContent, "Turn laser ON");
+  assert.equal(laserBtn(c1).disabled, false);          // off / on is never greyed by the tower
+});
+
+test("lasers: the laser test heads have the same laser button and 10 % steps", () => {
+  const { r, s } = laserRig();
+  r.tabs()[1].click();                                 // head 2: a laser test head
+  const c2 = r.cards()[0];
+  assert.match(c2.className, /lasertest/);
+  laserBtn(c2).click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 2, laser: false });
+  pressLockOver(r);
+  r.buttons(c2, "−10 %")[0].click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 2, drive10: -1 });
+  pressLockOver(r);
+  r.buttons(c2, "+10 %")[0].click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 2, drive10: 1 });
+  s.recv(r.msg("align_ack", { what: "drive10", ch: 2, ok: true, thr: null, drv: 52428, tower: "inactive" }));
+  assert.match(r.text(c2, "msg")[0].textContent, /^Laser drive now 80\.0 %/);
+  // the order on the row: −10 %  −  +  +10 %
+  const row = c2.find((e) => e.className === "pair").pop();
+  assert.deepEqual(row.children.map((e) => e.textContent), ["Laser drive", "−10 %", "−", "+", "+10 %"]);
+  // the 10 % steps wait for a quiet tower, like − / +
+  s.recv(r.msg("align_ack", { what: "drive10", ch: 2, ok: true, drv: 52428, tower: "active" }));
+  assert.equal(r.buttons(c2, "+10 %")[0].disabled, true);
+});
+
+test("lasers: the heartbeat's list marks heads off; a fresh ack wins over an older heartbeat", () => {
+  const { r, s } = laserRig();
+  s.recv(r.msg("heartbeat", { tower: "inactive", chan: [["head_new"], ["head_laser"], ["head_laser"], ["empty"]],
+                              lasers_off: [2, 3] }));
+  assert.deepEqual(offTabs(r), ["2", "3"]);
+  const c1 = r.cards()[0];
+  s.recv(r.msg("align_ack", { what: "laser_off", ch: 1, ok: true, drv: 0, tower: "inactive" }));
+  s.recv(r.msg("heartbeat", { tower: "inactive", chan: [["head_new"], ["head_laser"], ["head_laser"], ["empty"]],
+                              lasers_off: [2, 3] }));      // sent before the press
+  assert.deepEqual(offTabs(r), ["1", "2", "3"]);
+  assert.equal(laserBtn(c1).textContent, "Turn laser ON");
+  // a heartbeat without the list (older firmware) changes nothing
+  s.recv(r.msg("heartbeat", { tower: "inactive", chan: [["head_new"], ["head_laser"], ["head_laser"], ["empty"]] }));
+  assert.deepEqual(offTabs(r), ["1", "2", "3"]);
+});
+
+test("lasers over USB: the commands are POSTed; the poll's heartbeat carries the list", () => {
+  const r = rig(Object.assign({}, SERIAL, { activeKinds: ["head_new", "head_old", "head_laser"] }));
+  serialUp(r, { heartbeat: { schema: SCHEMA, type: "heartbeat",
+                             body: { tower: "inactive", chan: HB_CHAN, lasers_off: [1] } } });
+  assert.deepEqual(offTabs(r), ["1"]);
+  allBtn(r, "All lasers ON").click();
+  assert.deepEqual(posts(r).pop().body, { cmd: "align", lasers: true });
+  allBtn(r, "All lasers OFF").click();
+  assert.deepEqual(posts(r).pop().body, { cmd: "align", lasers: false });
+  laserBtn(r.cards()[0]).click();
+  assert.deepEqual(posts(r).pop().body, { cmd: "align", ch: 1, laser: true });
 });

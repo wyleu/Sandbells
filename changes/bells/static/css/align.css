@@ -77,6 +77,39 @@ header#align-header { flex: 0 0 auto; }
   border-bottom: 1px solid #3b3223;
 }
 
+/* every laser off / on: two big plain buttons above the head buttons (off
+   amber, on green: the page has no alarm colour) */
+#align-lasers {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.8rem 0.1rem;
+}
+#align-lasers:empty { display: none; }
+button.allbtn, button.laserbtn {
+  font: inherit;
+  font-size: 1.3rem;
+  font-weight: 600;
+  min-height: 3rem;
+  padding: 0.45rem 1.2rem;
+  border-radius: 12px;
+  cursor: pointer;
+}
+button.all-off, button.laserbtn.turn-off { color: #2a1d05; background: #ffc94d; border: 2px solid #a8811f; }
+button.all-on, button.laserbtn.turn-on { color: #10260f; background: #8fe39a; border: 2px solid #2f6b3d; }
+button.allbtn:active, button.laserbtn:active { border-color: #fff3cf; }
+button.laserbtn:disabled { opacity: 0.4; cursor: default; }
+button.laserbtn { margin-top: 0.3rem; align-self: flex-start; }
+.allstate { font-size: 1.05rem; color: #ffd978; }
+.allmsg { font-size: 0.95rem; color: #9be39b; }
+.allmsg.refused { color: #ffd978; }
+button.headtab.laseroff { border-color: #a8811f; }
+button.headtab .offw { font-size: 0.75rem; font-weight: 700; color: #2a1d05; background: #ffc94d;
+  border-radius: 6px; padding: 0 0.3rem; }
+button.nudge.big { font-size: 1rem; min-width: 3.6rem; }
+
 /* the row of head buttons: warm rounded tabs, one per channel; gold = the one
    on show, the dot = active (green) or not (hollow) */
 #align-heads {

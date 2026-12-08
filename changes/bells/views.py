@@ -643,7 +643,9 @@ def farm_heads_serial(request):
         b = latest["heartbeat"].get("body") or {}
         hb = {"schema": EVENTS.SERIAL_HB_SCHEMA, "type": EVENTS.SERIAL_HB_TYPE,
               "body": {"tower": None if latest["stale"] else b.get("tower"),
-                       "chan": b.get("chan"), "pt": b.get("pt")}}
+                       "chan": b.get("chan"), "pt": b.get("pt"),
+                       # channels whose laser was switched off on this page
+                       "lasers_off": b.get("lasers_off")}}
     out["heartbeat"] = hb
     out["hb_age_ms"] = None if latest is None else latest["age_ms"]
     out["hb_stale"] = None if latest is None else bool(latest["stale"])
