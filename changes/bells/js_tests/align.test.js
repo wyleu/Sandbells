@@ -13,9 +13,10 @@ const SCHEMA = "sand.panel/v1";
 class Ctx {                       // canvas 2d recorder
   constructor() { this.calls = []; }
 }
-for (const m of ["fillRect", "moveTo", "lineTo", "stroke", "beginPath", "fillText"]) {
+for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "fillText"]) {
   Ctx.prototype[m] = function (...a) { this.calls.push([m, ...a]); };
 }
+Ctx.prototype.stroke = function () { this.calls.push(["stroke", this.strokeStyle]); };   // with the colour it was drawn in
 
 class El {
   constructor(tag) {
@@ -184,7 +185,8 @@ test("the PT level: volts with its spread and a label on the wired head, 'not wi
   assert.equal(card2.attrs["data-ch"], "2");
   assert.equal(r.text(card2, "val")[4].textContent, "not wired");
   assert.equal(r.text(card2, "sub")[4].textContent, "only head 1 has it");
-  assert.match(r.text(card2, "val")[4].className, /stale/);
+  assert.doesNotMatch(r.text(card2, "val")[4].className, /stale/);    // the PT level is read live, busy or not
+  assert.match(r.text(card2, "val")[0].className, /stale/);           // only the laser current is an old reading
 });
 
 test("the buttons send the commands; paused while strokes are in progress; old head has no threshold", () => {
@@ -545,7 +547,8 @@ test("a laser test head (laser side only): a plain word, laser current and drive
   // the trace, threshold readouts and buttons and the PT level are marked PT-side (hidden by the CSS)
   const pts = card.find((e) => / ?ptside\b/.test(e.className));
   assert.ok(pts.some((e) => e.tag === "canvas"), "trace");
-  assert.equal(pts.filter((e) => e.tag === "div").length, 4, "readback, threshold duty, PT level, threshold buttons");
+  assert.equal(pts.filter((e) => e.tag === "div").length, 6,
+               "Stop / Run bar, graph key, readback, threshold duty, PT level, threshold buttons");
   assert.equal(r.buttons(card, "+")[0].disabled, true);              // threshold + (and hidden)
   const drvUp = r.buttons(card, "+")[1];
   assert.equal(drvUp.disabled, false);
@@ -697,4 +700,259 @@ test("lasers over USB: the commands are POSTed; the poll's heartbeat carries the
   assert.deepEqual(posts(r).pop().body, { cmd: "align", lasers: false });
   laserBtn(r.cards()[0]).click();
   assert.deepEqual(posts(r).pop().body, { cmd: "align", ch: 1, laser: true });
+});
+
+// ---- the graph over time: threshold, PT level, laser current, comparator; Stop / Run ----
+
+function withClock(t0, fn) {                   // Date.now() is ours for the length of fn
+  const real = Date.now;
+  let t = t0;
+  Date.now = () => t;
+  try { return fn({ at: () => t, set: (v) => { t = v; }, adv: (d) => { t += d; } }); } finally { Date.now = real; }
+}
+const graphRig = (cfg) => {
+  const r = rig(cfg);
+  r.sockets[0].open();
+  r.sockets[0].recv(r.msg("align_info", { kinds: r.kinds, tower: "inactive", pt: { ch: 1, gp: 27 } }));
+  return r;
+};
+const frame = (r, over) => r.sockets[0].recv(r.msg("align", Object.assign(
+  { ch: 1, n: 16, dt: 20, gap: 20, bits: "ffff", ma: 4.9, ma_on: 4.9, rb: 32768, thr: 32768, drv: 65535,
+    pt: 1.95, pt_span: 0.01, tower: "inactive", busy: false }, over || {})));
+const texts = (ctx) => ctx.calls.filter((c) => c[0] === "fillText").map((c) => c[1]);
+const strokesIn = (ctx, colour) => ctx.calls.filter((c) => c[0] === "stroke" && c[1] === colour).length;
+
+test("the graph has a big plain Stop button that becomes Run, and says so", () => {
+  const r = graphRig();
+  const card = r.cards()[0];
+  const stop = r.buttons(card, "Stop")[0];
+  assert.ok(stop, "a button that says Stop");
+  assert.match(stop.className, /graphbtn/);
+  assert.equal(r.text(card, "freezenote")[0].textContent, "Graph running.");
+  assert.match(stop.className, /\bptside\b|graphbtn/);
+  stop.click();
+  assert.equal(stop.textContent, "Run");
+  assert.equal(r.text(card, "freezenote")[0].textContent, "Graph stopped. Press Run to carry on.");
+  assert.equal(r.buttons(card, "Stop").length, 0);
+  stop.click();
+  assert.equal(stop.textContent, "Stop");
+  assert.equal(r.text(card, "freezenote")[0].textContent, "Graph running.");
+  // it lives in the bar that is hidden on a laser test head, with the graph itself
+  const bar = card.find((e) => /\bgraphbar\b/.test(e.className) && /\bptside\b/.test(e.className));
+  assert.equal(bar.length, 1);
+});
+
+test("threshold (wanted and read back), PT level and the comparator are drawn together, each scale labelled", () => {
+  withClock(100000, (clk) => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    frame(r, { bits: "f81f" });
+    clk.adv(200);
+    frame(r, { thr: 40000, rb: 39000, pt: 1.2, bits: "ffff" });
+    clk.adv(200);
+    frame(r, { thr: 40000, rb: 40000, pt: 2.0, bits: "ffff" });
+    canvas.ctx.calls = [];
+    tick(r);
+    const c = canvas.ctx;
+    assert.ok(strokesIn(c, "#ff9f43") >= 1, "threshold wanted");
+    assert.ok(strokesIn(c, "#fff0c8") >= 1, "threshold read back");
+    assert.ok(strokesIn(c, "#5cc8ff") >= 1, "PT level");
+    assert.ok(strokesIn(c, "#6fdc7f") >= 1, "comparator high");
+    assert.ok(c.calls.some((x) => x[0] === "fillRect" && x[3] < 40 && x[2] > 0), "comparator low tints the graph");
+    const t = texts(c);
+    // volts scale: values 0.5..2.0 V... thr 32768 = 1.65 V, 40000 = 2.01 V, PT 1.2 .. 2.0
+    assert.ok(t.some((x) => /^\d\.\d\d V$/.test(x)), "volts labels: " + t);
+    assert.ok(t.includes("high") && t.includes("low"));
+    assert.ok(t.includes("now"));
+    assert.ok(t.some((x) => /^-\d+ s$/.test(x)), "time labels in seconds back");
+    // the stepped lines: a vertical step where a value changed
+    const lines = c.calls.filter((x) => x[0] === "lineTo");
+    assert.ok(lines.some((x, i) => i > 0 && lines[i - 1][1] === x[1] && lines[i - 1][2] !== x[2]), "a vertical step");
+    // no laser current line is a laser current that was measured: here it was (not busy)
+    assert.ok(t.includes("10 mA") && t.includes("0 mA"), "the mA scale: " + t);
+    assert.ok(strokesIn(c, "#ff8bd0") >= 1, "laser current");
+  });
+});
+
+test("laser current is drawn only where it was measured, not from the old reading kept while strokes are in progress", () => {
+  withClock(50000, (clk) => {
+    const r = graphRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    frame(r, { tower: "active", busy: true });
+    clk.adv(1000);
+    frame(r, { tower: "active", busy: true });
+    canvas.ctx.calls = [];
+    tick(r);
+    assert.equal(strokesIn(canvas.ctx, "#ff8bd0"), 0);
+    assert.ok(!texts(canvas.ctx).some((x) => / mA$/.test(x)), "no mA scale: nothing was measured");
+    assert.ok(strokesIn(canvas.ctx, "#5cc8ff") >= 1, "the PT level is still drawn while strokes are in progress");
+    assert.ok(strokesIn(canvas.ctx, "#ff9f43") >= 1, "and the threshold");
+  });
+});
+
+test("Stop freezes the drawing and what is kept; the head carries on; Run starts a new line", () => {
+  withClock(200000, (clk) => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    for (let i = 0; i < 5; i++) { frame(r, { pt: 1.5 + i * 0.1 }); clk.adv(200); }
+    const before = r.Align.kept(1);
+    assert.equal(before.frames, 5);
+    r.buttons(card, "Stop")[0].click();
+    assert.equal(r.Align.kept(1).frozen, true);
+    canvas.ctx.calls = [];
+    tick(r);
+    const frozenDraw = JSON.stringify(canvas.ctx.calls);
+    assert.ok(texts(canvas.ctx).includes("STOPPED") && texts(canvas.ctx).includes("stopped"));
+    // frames keep arriving (and the numbers on the right keep moving) but nothing is kept
+    for (let i = 0; i < 10; i++) { clk.adv(200); frame(r, { pt: 0.4, thr: 1000, rb: 1000 }); }
+    assert.equal(r.Align.kept(1).frames, 5, "history frozen");
+    assert.equal(r.text(card, "val")[4].textContent, "0.40 V", "the readouts are live");
+    canvas.ctx.calls = [];
+    tick(r);
+    assert.equal(JSON.stringify(canvas.ctx.calls), frozenDraw, "the picture does not move, whatever the time");
+    // the scope keep-alive goes on, so the Pico keeps sending
+    const ka = r.timers.find((t) => t.kind === "i" && t.ms === 2000);
+    ka.fn();
+    assert.ok(r.sockets[0].sent.filter((m) => m.scope === true).length >= 2, "still asking for the scope");
+    // Run
+    r.buttons(card, "Run")[0].click();
+    assert.equal(r.Align.kept(1).frozen, false);
+    clk.adv(200);
+    frame(r, { pt: 1.0 });
+    assert.equal(r.Align.kept(1).frames, 6, "kept again");
+    canvas.ctx.calls = [];
+    tick(r);
+    assert.ok(!texts(canvas.ctx).includes("STOPPED"));
+    assert.notEqual(JSON.stringify(canvas.ctx.calls), frozenDraw);
+  });
+});
+
+test("the comparator history takes only the new samples from each overlapping frame", () => {
+  withClock(1000, (clk) => {
+    const r = graphRig();
+    frame(r, { n: 16, dt: 20, bits: "f81f" });             // high, low, high: three levels
+    assert.equal(r.Align.kept(1).edges, 3);
+    clk.adv(200);
+    frame(r, { n: 100, dt: 20, bits: "ffffffffffffffffffffffffff" });   // 10 new samples, all high
+    assert.equal(r.Align.kept(1).edges, 3);
+    clk.adv(200);
+    frame(r, { n: 100, dt: 20, bits: "ffffffffffffffffffffffff00" });   // the newest samples low
+    assert.equal(r.Align.kept(1).edges, 4);
+  });
+});
+
+test("over USB each report is one comparator sample, and several in one poll all count", () => {
+  withClock(1000, (clk) => {
+    const r = graphRig();
+    const usb = (bit, extra) => frame(r, Object.assign({ n: 1, dt: 0, bits: bit ? "80" : "00", via: "midi" }, extra || {}));
+    usb(1); usb(0); usb(0); usb(1);                          // one poll, same moment
+    assert.equal(r.Align.kept(1).frames, 4);
+    assert.equal(r.Align.kept(1).edges, 3);                  // high, low, high
+    clk.adv(1000);
+    usb(1, { tower: "active", busy: true });
+    assert.equal(r.Align.kept(1).edges, 3);
+  });
+});
+
+test("a hole in the data ends the line instead of joining across it", () => {
+  withClock(1000, (clk) => {
+    const r = graphRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    frame(r, { bits: "ffff" });
+    clk.adv(20000);                                           // twenty seconds of nothing
+    frame(r, { bits: "ffff", pt: 1.0 });
+    assert.equal(r.Align.kept(1).edges, 3, "a high, a 'no data', a high");
+    canvas.ctx.calls = [];
+    tick(r);
+    // the PT line is two separate pieces: two moveTo in the PT colour
+    const calls = canvas.ctx.calls;
+    let ptPieces = 0, inPt = false;
+    for (let i = 0; i < calls.length; i++) {
+      if (calls[i][0] === "moveTo") ptPieces++;
+      if (calls[i][0] === "stroke") { inPt = calls[i][1] === "#5cc8ff"; if (!inPt) ptPieces = 0; else break; }
+    }
+    assert.equal(ptPieces, 2, "PT drawn as two pieces");
+  });
+});
+
+test("only the longest window's worth is kept", () => {
+  withClock(0, (clk) => {
+    const r = graphRig();
+    for (let i = 0; i < 100; i++) { clk.adv(1000); frame(r); }
+    const k = r.Align.kept(1);
+    assert.ok(k.frames >= 60 && k.frames <= 67, "frames kept: " + k.frames);
+  });
+});
+
+test("the time window: 2 s, 10 s or 1 min, a plain button each", () => {
+  withClock(300000, () => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    assert.deepEqual(card.find((e) => /\bwinbtn\b/.test(e.className)).map((e) => e.textContent), ["2 s", "10 s", "1 min"]);
+    assert.match(r.buttons(card, "10 s")[0].className, /\bsel\b/, "10 s at first");
+    frame(r);
+    r.buttons(card, "1 min")[0].click();
+    assert.match(r.buttons(card, "1 min")[0].className, /\bsel\b/);
+    assert.doesNotMatch(r.buttons(card, "10 s")[0].className, /\bsel\b/);
+    canvas.ctx.calls = [];
+    tick(r);
+    assert.ok(texts(canvas.ctx).includes("-10 s") && texts(canvas.ctx).includes("-50 s"), texts(canvas.ctx).join("|"));
+  });
+});
+
+test("the key names each line, and says plainly when a head has no PT wire or no threshold", () => {
+  const r = graphRig();
+  const card = r.cards()[0];
+  frame(r);
+  assert.deepEqual(r.text(card, "key").map((e) => e.textContent),
+    ["Threshold wanted", "Threshold read back", "PT level (Orange/White, head 1 only)", "Laser current (when measured)"]);
+  r.tabs()[1].click();                                      // head 2: old head, no threshold, no PT
+  r.sockets[0].recv(r.msg("align", { ch: 2, n: 16, dt: 20, bits: "ffff", ma: 4.9, rb: null, thr: null,
+                                     drv: 65535, pt: null, pt_span: null, tower: "inactive", busy: false }));
+  const card2 = r.cards()[0];
+  const keys = r.text(card2, "key").map((e) => e.textContent);
+  assert.equal(keys[0], "Threshold: none on this head");
+  assert.equal(keys[2], "PT level: not on this head (only head 1 has the wire)");
+});
+
+test("changing head starts a fresh, running graph", () => {
+  withClock(10000, (clk) => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    frame(r);
+    r.buttons(card, "Stop")[0].click();
+    r.tabs()[1].click();                                    // head 2
+    r.tabs()[0].click();                                    // and back to head 1
+    const back = r.cards()[0];
+    assert.equal(back.attrs["data-ch"], "1");
+    assert.equal(r.Align.kept(1).frozen, false);
+    assert.equal(r.Align.kept(1).frames, 0);
+    assert.equal(r.buttons(back, "Stop").length, 1);
+  });
+});
+
+test("over USB while strokes are in progress a slow, whole report a second is enough for the lines", () => {
+  withClock(70000, (clk) => {
+    const r = rig(SERIAL);
+    serialUp(r);
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    for (let i = 0; i < 6; i++) {
+      clk.adv(1000);
+      const f = r.msg("align", { ch: 1, n: 1, dt: 0, gap: 0, bits: i % 2 ? "80" : "00", ma: 4.9, rb: 30000 + i * 1000,
+                                 thr: 30000 + i * 1000, drv: 65535, pt: 1.9 + i * 0.01, pt_span: 0.01,
+                                 tower: "active", busy: true, via: "midi" });
+      r.timers.filter((t) => t.ms === 400)[0].fn();
+      serialUp(r, { midi: { running: true, connected: true, n: i + 1, items: [f], age_ms: 50 } });
+    }
+    assert.equal(r.Align.kept(1).frames, 6);
+    assert.equal(r.Align.kept(1).edges, 6);                  // low, high, low, ... one report each
+    canvas.ctx.calls = [];
+    tick(r);
+    assert.ok(strokesIn(canvas.ctx, "#5cc8ff") >= 1 && strokesIn(canvas.ctx, "#ff9f43") >= 1);
+    assert.equal(strokesIn(canvas.ctx, "#ff8bd0"), 0, "no laser current line: it was not measured");
+    assert.equal(r.ids["align-tower"].textContent, "strokes in progress: adjusting paused");
+  });
 });

@@ -26,6 +26,7 @@
 
   <p id="align-note">Live adjustments only (the −, +, ±10 % and laser on / off buttons): they are <strong>not saved</strong> to settings.json,
     and a reboot returns the head to its saved values.
+    The graph shows the comparator, the threshold, the PT level (head 1 only) and the laser current as time goes by; <strong>Stop</strong> freezes it so you can look, <strong>Run</strong> carries on.
     {% if cfg %}<a id="align-ptlog" href="{{ cfg.serial.logUrl }}?days=7">PT level log (CSV, last 7 days)</a>{% endif %}
     <a id="align-records" href="{% url 'heads:list' %}">Head records (acceptance readings, backup)</a></p>
 

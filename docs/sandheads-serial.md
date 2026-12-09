@@ -20,10 +20,17 @@ the Pico's data port open (or `?via=serial` / `?via=ws`).
   the newer docs, plus the head kinds and tower from the serial heartbeat.
 * **Mid button:** threshold to the middle of its limits (`thr_mid`, 32768
   with the default limits).  Live only, like ±; not saved.
-* While strokes are in progress the Pico sends only the PT level (marked
-  busy); adjustments are refused until the tower is quiet.
-* The trace over MIDI is one sample per report (every 500 ms; low if the
-  beam broke since the last one): enough to see a break, not its shape.
+* While strokes are in progress the Pico still sends the whole report, once a
+  second: threshold, readback, drive and PT level are live, the laser current
+  is the last reading (the report is marked busy: the page dims that one
+  number); adjustments are refused until the tower is quiet.  (An older Pico
+  sends only the PT level then.)
+* The trace over MIDI is one sample per report (every 500 ms; 1 s while
+  strokes are in progress; low if the beam broke since the last one): enough
+  to see a break, not its shape.  The page keeps every report and draws the
+  threshold (wanted and read back), the PT level and the laser current as
+  lines over the last 2 s / 10 s / 1 min next to the comparator, with a
+  Stop / Run button to freeze it.
 
 ## PT level log
 

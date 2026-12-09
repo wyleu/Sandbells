@@ -188,12 +188,54 @@ button.headtab.sel .kw { opacity: 0.9; }
 canvas.scope {
   display: block;
   width: 100%;
-  height: 7.2rem;
+  height: 15rem;
   background: #17130c;
   border: 1px solid #3b3223;
   border-radius: 8px;
 }
-@media (max-height: 560px) { canvas.scope { height: 6.4rem; } }
+@media (max-height: 560px) { canvas.scope { height: 9rem; } }
+
+/* the graph's Stop / Run (big, plain), its time window, and the key to the lines */
+.graphbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; margin: 0 0 0.45rem; }
+button.graphbtn {
+  font: inherit;
+  font-size: 1.5rem;
+  font-weight: 600;
+  min-width: 8rem;
+  min-height: 3.2rem;
+  padding: 0.35rem 1.4rem;
+  color: #f1e3c2;
+  border-radius: 12px;
+  border: 2px solid #6b5a35;
+  cursor: pointer;
+}
+button.graphbtn.running { background: #5a4318; border-color: #ffcc33; }   /* amber */
+button.graphbtn.stopped { background: #1f4a25; border-color: #5cc46a; }
+button.graphbtn:hover { filter: brightness(1.2); }
+.freezenote { font-size: 0.95rem; color: #d9c9a0; }
+.graphwins { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto; }
+.graphwins .winlab { font-size: 0.85rem; opacity: 0.7; }
+button.winbtn {
+  font: inherit;
+  font-size: 1rem;
+  min-width: 3.4rem;
+  min-height: 2.4rem;
+  padding: 0.2rem 0.7rem;
+  color: #f1e3c2;
+  background: #2c2519;
+  border: 1px solid #6b5a35;
+  border-radius: 10px;
+  cursor: pointer;
+}
+button.winbtn.sel { background: #5a4818; border-color: #fc3; }
+.graphkey { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; margin-top: 0.4rem; font-size: 0.85rem; }
+.graphkey .key { border-left: 0.9rem solid; padding-left: 0.4rem; }
+.graphkey .key-thr { border-color: #ff9f43; }
+.graphkey .key-rb { border-color: #fff0c8; }
+.graphkey .key-pt { border-color: #5cc8ff; }
+.graphkey .key-ma { border-color: #ff8bd0; }
+.graphkey .key.off { opacity: 0.5; }
+.graphkey .key:empty { display: none; }
 .card.off canvas.scope { opacity: 0.35; }
 
 .readouts {

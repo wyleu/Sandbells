@@ -23,6 +23,15 @@
  * "laser"; on puts back the drive the head had).  Live only, like the
  * nudges: a reboot of the concentrator lights every head again.  Which
  * lasers are off comes from the acks and the heartbeat's lasers_off.
+ * The graph (one per head, under a rotating reflector too): the comparator
+ * as a band along the top, and over the same last 2 s / 10 s / 1 min the
+ * threshold (target and GP28 readback) and the PT level (Orange/White,
+ * channel 1 only) as stepped lines on a volts scale, and the laser current
+ * (when it was measured: not while strokes are in progress) on an mA scale.
+ * Every frame's values are kept in the page for the longest window; the big
+ * Stop button freezes the drawing and the kept history (the Pico carries on),
+ * Run carries on.  Over USB a report comes about once a second while strokes
+ * are in progress, so the lines are coarse then; over /ws they are finer.
  * Plain ES5 for Luakit/WebKit on a Pi 3.
  */
 (function () {
@@ -38,6 +47,18 @@
   var SILENT_MS = 20000;         // heartbeats heard, then nothing: dead link
   var CONNECT_MS = 5000;         // an address that never opens: try the next
   var DRAW_MS = 100;             // trace redraw (10 per second)
+  // the graph's time windows (plain words on the buttons) and what is kept
+  var GRAPH_WINDOWS = [[2000, "2 s"], [10000, "10 s"], [60000, "1 min"]];
+  var GRAPH_MS = 10000;          // shown at first (CFG.graphMs)
+  var HIST_KEEP_MS = 65000;      // the longest window, and a little over
+  var HIST_MAX = 600;            // frames kept at most (a frame every 200 ms for 65 s is 325)
+  var EDGES_MAX = 3000;          // comparator changes kept at most
+  var HOLD_MAX_MS = 5000;        // a value is held on the graph this long; then the line ends (no data)
+  var VOLT_MIN_SPAN = 0.4;       // the volts scale is never narrower than this
+  var MA_STEP = 5;               // the mA scale tops out at a whole multiple of this
+  var MA_MIN_TOP = 5;
+  var GRID_EVERY_MS = { 2000: 500, 10000: 2000, 60000: 10000 };
+  var MARGIN_L = 54, MARGIN_R = 50, MARGIN_B = 16, MARGIN_T = 4;
   var PRESS_LOCK_MS = 260;       // the Pico takes one step per head per 200 ms
   var VREF = 3.3;
   var STORE_KEY = "sandheadsHead";   // sessionStorage; the URL hash is #head=N
@@ -49,7 +70,7 @@
   var OFF_WORD = "OFF";
   var BIG_STEP_LABEL = "10 %";   // sandswing tune.LASER_BIG_STEP_PCT (align "drive10")
 
-  var CFG = { wsUrls: [], keepAliveMs: 2000, windowMs: 2000, via: "ws" };
+  var CFG = { wsUrls: [], keepAliveMs: 2000, via: "ws" };
   var S = {
     sock: null, urlIx: 0, rd: window.ReconnectDelay.create(), connectTimer: null, keepTimer: null,
     helloAt: 0, lastRx: 0, heardHb: 0,
@@ -58,7 +79,7 @@
     want: 0,                     // the head being watched: sel when it is active, else none
     shown: 0, cards: {},
     off: {}, offAt: {},          // ch -> laser switched off; when an ack last said so
-    allMsg: null, allState: null, allAt: 0,
+    allMsg: null, allState: null, allAt: 0, graphMs: GRAPH_MS,
     after: 0, midiAfter: 0, pollTimer: null, polling: false, serialUp: false
   };
 
@@ -78,6 +99,8 @@
 
   function pct(v) { return v === null || v === undefined ? "—" : (v * 100 / 65535).toFixed(1) + " %"; }
   function volts(v) { return v === null || v === undefined ? "" : (v * VREF / 65535).toFixed(2) + " V"; }
+  function duty2v(v) { return v === null || v === undefined ? null : v * VREF / 65535; }
+  function isNum(v) { return typeof v === "number" && isFinite(v); }
 
   /* ---- decoding ---------------------------------------------------------- */
 
@@ -167,7 +190,10 @@
   }
 
   function makeCard(ch) {
-    var card = { ch: ch, runs: [], n: 0, dt: 20, rx: 0, thr: null, drv: null, locked: false };
+    var card = { ch: ch, thr: null, drv: null, locked: false };
+    resetGraph(card);
+    card.frozen = false;
+    card.frozenAt = 0;
     var root = el("section", "card off");
     root.setAttribute("data-ch", String(ch));
     var h = el("h2");
@@ -180,9 +206,44 @@
 
     var body = el("div", "body");
     var left = el("div", "left");
+    // Stop / Run, the time window, the graph, and what each line is
+    var bar = el("div", "graphbar ptside");
+    card.stopB = el("button", "graphbtn running", "Stop");
+    card.stopB.type = "button";
+    card.stopB.title = "Freeze the graph so you can look at it (the head carries on)";
+    card.stopB.addEventListener("click", function () { toggleFreeze(card); });
+    bar.appendChild(card.stopB);
+    card.freezeNote = el("span", "freezenote", "");
+    bar.appendChild(card.freezeNote);
+    var wins = el("span", "graphwins");
+    wins.appendChild(el("span", "winlab", "Show the last"));
+    card.winB = [];
+    for (var w = 0; w < GRAPH_WINDOWS.length; w++) {
+      (function (ms, word) {
+        var wb = el("button", "winbtn", word);
+        wb.type = "button";
+        wb.addEventListener("click", function () { setGraphMs(ms); });
+        wb._ms = ms;
+        wins.appendChild(wb);
+        card.winB.push(wb);
+      })(GRAPH_WINDOWS[w][0], GRAPH_WINDOWS[w][1]);
+    }
+    bar.appendChild(wins);
+    left.appendChild(bar);
     card.canvas = el("canvas", "scope ptside");
-    card.canvas.setAttribute("aria-label", "comparator output, last two seconds");
+    card.canvas.setAttribute("aria-label", "comparator, threshold, PT level and laser current over time");
     left.appendChild(card.canvas);
+    var key = el("div", "graphkey ptside");
+    card.keyThr = el("span", "key key-thr", "Threshold wanted");
+    card.keyRb = el("span", "key key-rb", "Threshold read back");
+    card.keyPt = el("span", "key key-pt", "PT level (Orange/White, head 1 only)");
+    card.keyMa = el("span", "key key-ma", "Laser current (when measured)");
+    key.appendChild(card.keyThr);
+    key.appendChild(card.keyRb);
+    key.appendChild(card.keyPt);
+    key.appendChild(card.keyMa);
+    left.appendChild(key);
+    refreshGraphBar(card);
     card.hint = el("div", "hint", "");
     left.appendChild(card.hint);
     card.msg = el("div", "msg", "");
@@ -361,8 +422,9 @@
       if (old) send({ cmd: "align", ch: old, scope: false });
       if (want) {
         var c = cardFor(want);
-        c.runs = [];
-        c.n = 0;
+        resetGraph(c);                           // a new watch: a new graph, running
+        c.frozen = false;
+        refreshGraphBar(c);
         send({ cmd: "align", ch: want, scope: true });
       }
     }
@@ -566,20 +628,23 @@
     var card = S.cards[b.ch];
     setTower(b.tower);
     if (!card || b.ch !== S.want) return;       // a late frame of a head we stopped watching
-    card.n = b.n || 0;
-    card.dt = b.dt || 20;
-    card.runs = decodeRuns(b.bits || "", card.n);
-    card.rx = Date.now();
+    if (!card.frozen) recordFrame(card, b, Date.now());   // Stop: nothing new is kept
+    refreshKey(card, b);
     card.thr = b.thr === undefined ? null : b.thr;
     card.drv = b.drv === undefined ? null : b.drv;
     card.ma.val.textContent = b.ma === null || b.ma === undefined ? "—" : b.ma.toFixed(1) + " mA";
     // the current while the laser is on (average / drive duty): compare with the survey
-    card.ma.sub.textContent = b.ma_on === null || b.ma_on === undefined ? "" :
-      "while on " + b.ma_on.toFixed(1) + " mA";
+    card.ma.sub.textContent = (b.ma_on === null || b.ma_on === undefined ? "" :
+      "while on " + b.ma_on.toFixed(1) + " mA") +
+      (b.busy && isNum(b.ma) ? (b.ma_on === null || b.ma_on === undefined ? "" : " · ") +
+        "last reading (strokes in progress)" : "");
     card.rb.val.textContent = b.rb === null || b.rb === undefined ? "—" : String(b.rb);
     card.rb.sub.textContent = volts(b.rb);
     showPt(card, b);
-    card.ma.val.className = card.rb.val.className = card.pt.val.className = "val" + (b.busy ? " stale" : "");
+    // only the laser current is old while strokes are in progress (no mux then);
+    // the threshold readback and the PT level are read live
+    card.ma.val.className = "val" + (b.busy ? " stale" : "");
+    card.rb.val.className = card.pt.val.className = "val";
     refreshCard(card);
   }
 
@@ -784,11 +849,163 @@
     setTimeout(connect, S.rd.closed());
   }
 
-  /* ---- the rolling trace -------------------------------------------------- */
+  /* ---- what the graph keeps ---------------------------------------------- */
+
+  function resetGraph(card) {
+    card.hist = [];          // one per frame: {t, thr, rb, pt (volts), ma (mA), brk}; null: none
+    card.edges = [];         // the comparator: {t, bit} = the level from t on (bit -1: no data)
+    card.cmpRx = 0;          // when the last frame came in
+    card.cmpT = 0;           // the time of the newest comparator sample kept
+    card.cmpBit = -1;
+    card.cmpFresh = true;    // the next frame starts afresh (new watch, or Run after Stop)
+    card.brk = true;         // ... and its lines start there, not joined to older ones
+  }
+
+  function bitOf(hex, j) {
+    var byte = parseInt(hex.substr((j >> 3) * 2, 2), 16) || 0;
+    return (byte >> (7 - (j & 7))) & 1;
+  }
+
+  /* One frame -> the history.  A /ws frame carries the last ~2 s of comparator
+     samples (n of them, dt ms apart, the newest at the moment it came in), so
+     only the ones since the last frame are new.  A USB report (via "midi")
+     is ONE sample: the last. */
+  function recordFrame(card, b, rx) {
+    var n = b.n || 0, dt = b.dt || 0, hex = b.bits || "";
+    var fresh = card.cmpFresh || rx - card.cmpRx > HOLD_MAX_MS;
+    if (n > 0 && hex) {
+      var take;
+      if (b.via === "midi") take = fresh ? n : 1;
+      else if (fresh || dt <= 0) take = n;
+      else take = Math.max(0, Math.min(n, Math.round((rx - card.cmpRx) / dt)));
+      var first = rx - (n - 1 - (n - take)) * dt;
+      if (fresh && card.cmpRx && card.cmpBit !== -1) {   // a hole in the data: the old level ends
+        card.edges.push({ t: Math.max(card.cmpT, Math.min(card.cmpRx + HOLD_MAX_MS, first)), bit: -1 });
+        card.cmpBit = -1;
+      }
+      for (var j = n - take; j < n; j++) {
+        var t = rx - (n - 1 - j) * dt;
+        if (fresh && card.cmpT && t <= card.cmpT) continue;   // already kept
+        if (t < card.cmpT) t = card.cmpT;
+        var bit = bitOf(hex, j);
+        if (bit !== card.cmpBit) {
+          card.edges.push({ t: t, bit: bit });
+          card.cmpBit = bit;
+        }
+        card.cmpT = t;
+      }
+    }
+    card.cmpRx = rx;
+    card.cmpFresh = false;
+    card.hist.push({
+      t: rx, thr: isNum(b.thr) ? duty2v(b.thr) : null, rb: isNum(b.rb) ? duty2v(b.rb) : null,
+      pt: isNum(b.pt) ? b.pt : null,
+      ma: isNum(b.ma) && !b.busy ? b.ma : null,            // only a reading taken now
+      brk: card.brk
+    });
+    card.brk = false;
+    var cut = rx - HIST_KEEP_MS;
+    while (card.hist.length > 1 && (card.hist[1].t < cut || card.hist.length > HIST_MAX)) card.hist.shift();
+    while (card.edges.length > 1 && (card.edges[1].t < cut || card.edges.length > EDGES_MAX)) card.edges.shift();
+  }
+
+  /* Stop freezes the drawing and the history (the head carries on); Run
+     starts a new line from the next frame */
+  function toggleFreeze(card) {
+    if (card.frozen) {
+      card.frozen = false;
+      card.cmpFresh = true;
+      card.brk = true;
+    } else {
+      card.frozen = true;
+      card.frozenAt = Date.now();
+    }
+    refreshGraphBar(card);
+    try { drawCard(card, Date.now()); } catch (e) {}
+  }
+
+  function setGraphMs(ms) {
+    S.graphMs = ms;
+    for (var k in S.cards) if (S.cards.hasOwnProperty(k)) refreshGraphBar(S.cards[k]);
+    drawAll();
+  }
+
+  function refreshGraphBar(card) {
+    card.stopB.textContent = card.frozen ? "Run" : "Stop";
+    card.stopB.className = "graphbtn " + (card.frozen ? "stopped" : "running");
+    card.stopB.title = card.frozen ? "Carry on drawing the graph" :
+      "Freeze the graph so you can look at it (the head carries on)";
+    card.freezeNote.textContent = card.frozen ? "Graph stopped. Press Run to carry on." : "Graph running.";
+    for (var i = 0; i < card.winB.length; i++) {
+      card.winB[i].className = "winbtn" + (card.winB[i]._ms === S.graphMs ? " sel" : "");
+    }
+  }
+
+  /* what each line is; a head without the wire says so */
+  function refreshKey(card, b) {
+    var hasThr = isNum(b.thr) || isNum(b.rb);
+    card.keyThr.className = hasThr ? "key key-thr" : "key key-thr off";
+    card.keyRb.className = hasThr ? "key key-rb" : "key key-rb off";
+    card.keyThr.textContent = hasThr ? "Threshold wanted" : "Threshold: none on this head";
+    card.keyRb.textContent = hasThr ? "Threshold read back" : "";
+    var pt = isNum(b.pt);
+    card.keyPt.className = pt ? "key key-pt" : "key key-pt off";
+    card.keyPt.textContent = pt ? "PT level (Orange/White, head 1 only)" :
+      "PT level: not on this head (only head 1 has the wire)";
+  }
+
+  /* ---- the graph ----------------------------------------------------------- */
 
   function sizeCanvas(c) {
     var w = c.clientWidth, h = c.clientHeight;
     if (w && (c.width !== w || c.height !== h)) { c.width = w; c.height = h; }
+  }
+
+  /* a stepped line: each value is held until the next frame; a hole (no
+     value, a new start, or HOLD_MAX_MS without a frame) ends the line */
+  function drawSteps(g, hist, key, end, xOf, yOf) {
+    g.beginPath();
+    var open = false, px = 0, py = 0, pt = 0;
+    function hold(until) {
+      g.lineTo(xOf(Math.min(until, pt + HOLD_MAX_MS)), py);
+      open = false;
+    }
+    for (var i = 0; i < hist.length; i++) {
+      var s = hist[i];
+      if (s.t > end) break;
+      var v = s[key];
+      if (v === null) {
+        if (open) hold(s.t);
+        continue;
+      }
+      var x = xOf(s.t), y = yOf(v);
+      if (open && (s.brk || s.t - pt > HOLD_MAX_MS)) hold(s.t);
+      if (open) {
+        g.lineTo(x, py);
+        g.lineTo(x, y);
+      } else {
+        g.moveTo(x, y);
+      }
+      open = true;
+      px = x; py = y; pt = s.t;
+    }
+    if (open) hold(end);
+    g.stroke();
+  }
+
+  function range(hist, keys, t0, end) {
+    var lo = null, hi = null;
+    for (var i = 0; i < hist.length; i++) {
+      var s = hist[i];
+      if (s.t < t0 - HOLD_MAX_MS || s.t > end) continue;
+      for (var k = 0; k < keys.length; k++) {
+        var v = s[keys[k]];
+        if (v === null) continue;
+        if (lo === null || v < lo) lo = v;
+        if (hi === null || v > hi) hi = v;
+      }
+    }
+    return lo === null ? null : [lo, hi];
   }
 
   function drawCard(card, now) {
@@ -797,29 +1014,45 @@
     var W = c.width, H = c.height;
     if (!W || !H) return;
     var g = c.getContext("2d");
-    var win = CFG.windowMs || 2000;
+    var win = S.graphMs;
+    var end = card.frozen ? card.frozenAt : now;
+    var t0 = end - win;
+    var xa = MARGIN_L, xb = W - MARGIN_R, pw = xb - xa;
+    function xOf(t) { return xa + Math.max(0, Math.min(1, (t - t0) / win)) * pw; }   // never outside the plot
+    var laneT = MARGIN_T, laneH = Math.round(H * 0.17);
+    var plotT = laneT + laneH + 8, plotB = H - MARGIN_B;
     g.fillStyle = "#17130c";
     g.fillRect(0, 0, W, H);
 
-    // time grid every 0.5 s, scrolling with the data
+    // time grid, scrolling with the data, labelled in seconds back from now
     g.strokeStyle = "#3b3223";
     g.lineWidth = 1;
     g.beginPath();
-    var t = Math.floor(now / 500) * 500;
-    for (var k = 0; k < 6; k++, t -= 500) {
-      var gx = Math.round(W - (now - t) / win * W) + 0.5;
-      g.moveTo(gx, 0);
-      g.lineTo(gx, H);
+    var step = GRID_EVERY_MS[win] || win / 4;
+    var ticks = [];
+    for (var t = Math.floor(end / step) * step; t > t0; t -= step) {
+      var gx = Math.round(xOf(t)) + 0.5;
+      g.moveTo(gx, laneT);
+      g.lineTo(gx, plotB);
+      ticks.push([gx, Math.round((end - t) / 1000)]);
     }
     g.stroke();
-
-    var yHi = Math.round(H * 0.2), yLo = Math.round(H * 0.8);
     g.fillStyle = "#b9a56f";
     g.font = "11px system-ui, sans-serif";
-    g.fillText("high", 4, yHi - 4);
-    g.fillText("low", 4, yLo + 12);
+    g.textAlign = "center";
+    for (var q = 0; q < ticks.length; q++) {
+      if (ticks[q][1] === 0 || ticks[q][0] > xb - 22) continue;   // "now" is written at the end
+      g.fillText("-" + ticks[q][1] + " s", ticks[q][0], H - 3);
+    }
+    g.fillText(card.frozen ? "stopped" : "now", xb - 12, H - 3);
+    g.textAlign = "left";
 
-    if (S.want !== card.ch || !card.n || !card.runs.length) {
+    var yHi = laneT + Math.round(laneH * 0.22), yLo = laneT + Math.round(laneH * 0.82);
+    g.fillStyle = "#b9a56f";
+    g.fillText("high", 4, yHi + 4);
+    g.fillText("low", 4, yLo + 4);
+
+    if (S.want !== card.ch || (!card.edges.length && !card.hist.length)) {
       g.fillStyle = "#d9c9a0";
       g.font = "13px system-ui, sans-serif";
       var why = S.want === card.ch ? "waiting for samples…" :
@@ -827,22 +1060,22 @@
       g.fillText(why, W / 2 - 70, H / 2 + 4);
       return;
     }
-    var age = now - card.rx;
-    var per = card.dt / win * W;                // one sample's width
-    function xOf(i) { return W - (age + (card.n - 1 - i) * card.dt) / win * W; }
 
-    var prevY = null;
-    for (var r = 0; r < card.runs.length; r++) {
-      var run = card.runs[r];
-      var x0 = xOf(run[0]);
-      var x1 = xOf(run[1]) + per;
-      var high = run[2] === 1;
+    // the comparator: a band along the top; where it is low, a tint right down the graph
+    var segEnd = Math.min(end, card.cmpRx + HOLD_MAX_MS);
+    var prevY = null, prevT = null;
+    for (var r = 0; r < card.edges.length; r++) {
+      var e = card.edges[r];
+      var eEnd = r + 1 < card.edges.length ? card.edges[r + 1].t : segEnd;
+      if (e.bit === -1 || eEnd < t0 || e.t > end) { prevY = null; continue; }
+      var x0 = xOf(Math.max(e.t, t0)), x1 = xOf(Math.min(eEnd, end));
+      var high = e.bit === 1;
       var y = high ? yHi : yLo;
-      if (!high) {                              // beam broken / comparator low
-        g.fillStyle = "rgba(150, 110, 220, 0.28)";
-        g.fillRect(x0, 0, x1 - x0, H);
+      if (!high) {                                  // beam broken / comparator low
+        g.fillStyle = "rgba(150, 110, 220, 0.2)";
+        g.fillRect(x0, laneT, Math.max(1, x1 - x0), plotB - laneT);
       }
-      if (prevY !== null) {                     // the edge
+      if (prevY !== null && prevT === e.t) {        // the edge
         g.strokeStyle = "#ffd978";
         g.lineWidth = 1.5;
         g.beginPath();
@@ -854,9 +1087,59 @@
       g.lineWidth = 2.5;
       g.beginPath();
       g.moveTo(x0, y);
-      g.lineTo(x1, y);
+      g.lineTo(Math.max(x1, x0 + 1), y);
       g.stroke();
       prevY = y;
+      prevT = eEnd;
+    }
+
+    // threshold and PT level share one volts scale (the comparator compares them)
+    var vr = range(card.hist, ["thr", "rb", "pt"], t0, end);
+    if (vr) {
+      var span = Math.max(vr[1] - vr[0], VOLT_MIN_SPAN);
+      var mid = (vr[1] + vr[0]) / 2;
+      var vlo = mid - span * 0.6, vhi = mid + span * 0.6;
+      if (vlo < 0) { vhi -= vlo; vlo = 0; }
+      var pad = 6, ph = plotB - plotT - 2 * pad;
+      var yV = function (v) { return plotB - pad - (v - vlo) / (vhi - vlo) * ph; };
+      g.strokeStyle = "#3b3223";
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(xa, plotT);
+      g.lineTo(xb, plotT);
+      g.moveTo(xa, plotB);
+      g.lineTo(xb, plotB);
+      g.stroke();
+      g.fillStyle = "#d9c9a0";
+      g.font = "11px system-ui, sans-serif";
+      g.fillText(vhi.toFixed(2) + " V", 4, plotT + 10);
+      g.fillText(((vhi + vlo) / 2).toFixed(2) + " V", 4, (plotT + plotB) / 2 + 4);
+      g.fillText(vlo.toFixed(2) + " V", 4, plotB - 2);
+      g.strokeStyle = "#ff9f43"; g.lineWidth = 3.5;
+      drawSteps(g, card.hist, "thr", end, xOf, yV);
+      g.strokeStyle = "#fff0c8"; g.lineWidth = 1.5;
+      drawSteps(g, card.hist, "rb", end, xOf, yV);
+      g.strokeStyle = "#5cc8ff"; g.lineWidth = 2.5;
+      drawSteps(g, card.hist, "pt", end, xOf, yV);
+    }
+
+    // the laser current, only where it was measured, on its own scale (right)
+    var mr = range(card.hist, ["ma"], t0, end);
+    if (mr) {
+      var top = Math.max(MA_MIN_TOP, Math.ceil(mr[1] * 1.1 / MA_STEP) * MA_STEP);
+      var yM = function (v) { return plotB - 6 - v / top * (plotB - plotT - 12); };
+      g.fillStyle = "#ff8bd0";
+      g.font = "11px system-ui, sans-serif";
+      g.fillText(top + " mA", xb + 4, plotT + 10);
+      g.fillText("0 mA", xb + 4, plotB - 2);
+      g.strokeStyle = "#ff8bd0"; g.lineWidth = 2;
+      drawSteps(g, card.hist, "ma", end, xOf, yM);
+    }
+
+    if (card.frozen) {
+      g.fillStyle = "#ffd978";
+      g.font = "bold 16px system-ui, sans-serif";
+      g.fillText("STOPPED", xa + 8, plotT + 20);
     }
   }
 
@@ -874,6 +1157,7 @@
     for (var k in cfg) if (cfg.hasOwnProperty(k)) CFG[k] = cfg[k];
     if (CFG.activeKinds) ACTIVE = CFG.activeKinds;
     if (CFG.laserTestKinds) LASER_TEST = CFG.laserTestKinds;
+    if (CFG.graphMs) S.graphMs = CFG.graphMs;
     S.sel = storedHead();                       // #head=N, else sessionStorage, else the first active head
     makeLasersBar();
     setInterval(drawAll, DRAW_MS);
@@ -899,5 +1183,11 @@
     connect();
   }
 
-  window.Align = { start: start, decodeRuns: decodeRuns, parseHash: parseHash };
+  window.Align = {
+    start: start, decodeRuns: decodeRuns, parseHash: parseHash,
+    kept: function (ch) {                       // what the graph holds (tests)
+      var c = S.cards[ch];
+      return c ? { frames: c.hist.length, edges: c.edges.length, frozen: !!c.frozen } : null;
+    }
+  };
 })();

@@ -5,11 +5,16 @@ to HeadsCcDecoder.cc(); each whole report (CC_HEAD .. CC_SEQ on
 HEADS_CC_CHANNEL) becomes one doc for MIDI_HEADS_PATH (serialheads.HeadsFile).
 No Django import.  Map: sandswing docs/align-scope.md "MIDI CC map".
 
-A report while strokes are in progress carries only the PT level: the
-other readings are the head's last ones, marked busy.  The trace is one
+A report while strokes are in progress is a whole one too (sandswing since
+"the whole frame report even while strokes are in progress"): threshold,
+readback, drive and PT level are live, and the laser current is the last
+reading, which the Pico marks FLAG_BUSY (it takes no mux then).  An older
+Pico sends only the PT level then (also FLAG_BUSY); the other readings are
+the head's last ones.  "busy" is the Pico's flag, so the page dims the laser
+current only; a missing field does not make it busy.  The trace is one
 sample per report (low if the beam was broken at any sample since the
 last report), the last HEADS_TRACE_MS of them: coarse, but it shows a
-break.
+break; the page keeps the reports as a graph over time.
 """
 
 import binascii
@@ -128,6 +133,6 @@ class HeadsCcDecoder:
                 "ma": last["ma"], "ma_on": _on_ma(last["ma"], last["drv"]), "rb": last["rb"], "thr": last["thr"], "drv": last["drv"],
                 "pt": _volts(_v14(raw, C.HEADS_CC_PT)),
                 "pt_span": _volts(_v14(raw, C.HEADS_CC_PT_SPAN)),
-                "tower": tower, "busy": bool(flags & C.HEADS_FLAG_BUSY) or not full,
+                "tower": tower, "busy": bool(flags & C.HEADS_FLAG_BUSY),
                 "seq": raw.get(C.HEADS_CC_SEQ), "via": "midi"}
         return {"schema": C.SERIAL_HB_SCHEMA, "type": "align", "body": body}

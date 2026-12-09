@@ -20,8 +20,16 @@ from .midiparse import CcMessage, MidiParser, parse_seq_line
 # frame(1, CLEAR|QUIET|SCOPE, thr 32768, rb 23500, drv 65535, 4.9 mA, 1.18 V, 0.05 V)
 FULL = bytes.fromhex("bf6601bf6719bf143fbf347fbf152dbf3572bf167fbf367e"
                      "bf1703bf376abf1809bf381cbf1900bf3932bf6a01")
-# frame(1, BUSY, ..., 1.31 V, span None, full=False): strokes in progress
+# frame(1, BUSY, ..., 1.31 V, span None, full=False): strokes in progress (older sandswing:
+# only the PT level)
 RINGING = bytes.fromhex("bf6601bf6704bf180abf381ebf197fbf397fbf6a02")
+# frame(1, BROKE|BUSY|SCOPE|LIT_LOW, thr 32768, rb 23500, drv 65535, 4.9 mA (the last reading),
+# 1.31 V, 0.02 V): strokes in progress, whole report (sandswing heads_cc.CcOut.frame now)
+RINGING_FULL = bytes.fromhex("bf6601bf6756bf143fbf347fbf152dbf3572bf167fbf367ebf1703bf376abf180abf381e"
+                             "bf1900bf3914bf6a01")
+# frame(1, CLEAR|STUCK|SCOPE, ...): not quiet only because of stuck heads; the mA is fresh
+STUCK_FULL = bytes.fromhex("bf6601bf6731bf143fbf347fbf152dbf3572bf167fbf367ebf1703bf376abf180abf381e"
+                           "bf1900bf3914bf6a01")
 # ack(1, "thr_mid", ok, 32768, 65535, QUIET)
 ACK_MID = bytes.fromhex("bf6601bf6708bf6805bf6900bf143fbf347fbf167fbf367ebf6a01")
 # ack(2, "thr", "tower not quiet: ...", 30000, 60000, 0)
@@ -95,6 +103,18 @@ class Decoder(SimpleTestCase):
         self.assertEqual((b["thr"], b["ma"], b["pt"], b["pt_span"]), (32768, 4.9, 1.31, None))
         self.assertEqual((b["tower"], b["busy"]), ("active", True))
         self.assertEqual((b["n"], b["dt"], b["bits"]), (2, 500.0, "80"))  # second sample low
+
+    def test_whole_report_while_strokes_are_in_progress_has_every_reading_and_busy_is_the_picos_flag(self):
+        d, docs = decode(FULL, RINGING_FULL)
+        b = docs[1]["body"]
+        self.assertEqual((b["tower"], b["busy"]), ("active", True))          # FLAG_BUSY: the mA is the old one
+        self.assertEqual((b["thr"], b["drv"], b["ma"], b["pt"], b["pt_span"]), (32768, 65535, 4.9, 1.31, 0.02))
+        self.assertLessEqual(abs(b["rb"] - 23500), 4)
+        self.assertEqual((b["n"], b["bits"]), (2, "80"))                     # one trace sample per report: low
+        # the flag, not a missing field, makes it busy: not quiet, no FLAG_BUSY (stuck heads only) -> not busy
+        d, docs = decode(STUCK_FULL)
+        b = docs[0]["body"]
+        self.assertEqual((b["tower"], b["busy"], b["thr"], b["ma"]), ("active", False, 32768, 4.9))
 
     def test_trace_window(self):
         d, docs = decode(*([FULL] * 10), step=500)
