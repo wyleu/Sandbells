@@ -153,6 +153,7 @@ INSTALLED_APPS = [
     'bells.apps.BellsConfig',
     'events.apps.EventsConfig',
     'sandtest.apps.SandtestConfig',
+    'heads.apps.HeadsConfig',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',

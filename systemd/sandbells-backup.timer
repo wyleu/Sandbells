@@ -1,0 +1,13 @@
+[Unit]
+Description=Sandbells backup check: 10 minutes after boot, then every hour (one copy per day)
+
+[Timer]
+# Sandbells is not on all the time, so no fixed time of day: look 10 minutes
+# after every boot (and after the timer is first started), then hourly;
+# sandbells_backup --daily makes at most one copy per UK day.
+OnBootSec=10min
+OnActiveSec=10min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

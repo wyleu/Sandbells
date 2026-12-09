@@ -1,0 +1,17 @@
+[Unit]
+Description=Sandbells backup: one dated copy of the database and head records per day it is switched on
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=sandbells
+Group=sandbells
+WorkingDirectory=/home/sandbells/Code/Sandbells/changes
+# Copies go to /home/sandbells/sandbells-backups (heads/constants.py
+# BACKUP_DIR_NAME; override with Environment=SANDBELLS_BACKUP_DIR=...).
+# --daily: nothing to do if today's copy is already there.
+ExecStart=/home/sandbells/Code/Sandbells/Bellvirtenv/bin/python manage.py sandbells_backup --daily
+SyslogIdentifier=sandbells-backup
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

@@ -1,0 +1,18 @@
+{% extends "heads/base.html" %}
+{% block body %}
+<p><a class="bigbtn plain" href="{% if head %}{% url 'heads:head' head.label %}{% else %}{% url 'heads:list' %}{% endif %}">← Back</a></p>
+<h1>{{ title }}</h1>
+{% if reading %}<p class="help">Fill in what you have; leave the rest empty. PT levels are read on channel 1 only.</p>{% endif %}
+<form method="post">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for f in form %}
+  <div class="field">
+    {{ f.errors }}
+    <label for="{{ f.id_for_label }}">{{ f.label|capfirst }}</label>
+    {{ f }}
+    {% if f.help_text %}<span class="help">{{ f.help_text }}</span>{% endif %}
+  </div>
+  {% endfor %}
+  <button class="bigbtn go" type="submit">{{ button }}</button>
+</form>
+{% endblock %}

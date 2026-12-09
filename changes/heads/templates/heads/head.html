@@ -1,0 +1,34 @@
+{% extends "heads/base.html" %}
+{% block body %}
+<p><a class="bigbtn plain" href="{% url 'heads:list' %}">← All heads</a></p>
+<h1>Head {{ head.label }}</h1>
+<div class="card">
+  <div class="ticks">
+    <span class="{{ head.laser_side|yesno:'yes,no' }}">{{ head.laser_side|yesno:"✔,✘" }} laser side</span>
+    <span class="{{ head.yellow_led|yesno:'yes,no' }}">{{ head.yellow_led|yesno:"✔,✘" }} yellow LED</span>
+    <span class="{{ head.monitoring_side|yesno:'yes,no' }}">{{ head.monitoring_side|yesno:"✔,✘" }} monitoring side</span>
+  </div>
+  <p>Fitted now: {% if head.channel %}channel {{ head.channel }}{% else %}not plugged in{% endif %}{% if head.bell %}, bell {{ head.bell }}{% endif %}</p>
+  {% if head.note %}<p>{{ head.note }}</p>{% endif %}
+  <a class="bigbtn go" href="{% url 'heads:reading_add' head.label %}">Add today's readings</a>
+  <a class="bigbtn" href="{% url 'heads:change' head.label %}">Change details</a>
+</div>
+
+<h2>Readings</h2>
+{% if readings %}
+<table class="readings">
+  <tr><th>When (UK)</th><th>Stage</th><th class="num">Ch</th><th>Boot survey</th><th class="num">Boot mA</th>
+      <th class="num">Drive %</th><th class="num">Laser mA</th><th>Green LED out</th><th>Strokes</th>
+      <th class="num">PT lit V</th><th class="num">PT dark V</th><th class="num">Thr</th><th>Result</th><th>Note</th></tr>
+  {% for r in readings %}
+  <tr><td>{{ r.taken_at|date:"j M Y H:i" }}</td><td>{{ r.get_stage_display }}</td>
+      <td class="num">{{ r.channel|default_if_none:"" }}</td><td>{{ r.get_boot_display }}</td>
+      <td class="num">{{ r.boot_ma|default_if_none:"" }}</td><td class="num">{{ r.drive_pct|default_if_none:"" }}</td>
+      <td class="num">{{ r.laser_ma|default_if_none:"" }}</td><td>{{ r.get_green_out_display }}</td>
+      <td>{{ r.get_strokes_display }}</td><td class="num">{{ r.pt_v_lit|default_if_none:"" }}</td>
+      <td class="num">{{ r.pt_v_dark|default_if_none:"" }}</td><td class="num">{{ r.threshold|default_if_none:"" }}</td>
+      <td><strong>{{ r.get_result_display }}</strong></td><td>{{ r.note }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">No readings yet.</p>{% endif %}
+{% endblock %}

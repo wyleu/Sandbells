@@ -1,0 +1,48 @@
+{% extends "heads/base.html" %}
+{% block body %}
+<h1>Head records</h1>
+<p><a class="bigbtn go" href="{% url 'heads:add' %}">Add a head</a></p>
+
+{% for h in heads %}
+<div class="card">
+  <h2>Head {{ h.label }}</h2>
+  <div class="ticks">
+    <span class="{{ h.laser_side|yesno:'yes,no' }}">{{ h.laser_side|yesno:"✔,✘" }} laser side</span>
+    <span class="{{ h.yellow_led|yesno:'yes,no' }}">{{ h.yellow_led|yesno:"✔,✘" }} yellow LED</span>
+    <span class="{{ h.monitoring_side|yesno:'yes,no' }}">{{ h.monitoring_side|yesno:"✔,✘" }} monitoring side</span>
+  </div>
+  <p>Fitted now: {% if h.channel %}channel {{ h.channel }}{% else %}not plugged in{% endif %}{% if h.bell %}, bell {{ h.bell }}{% endif %}{% if h.note %} · {{ h.note }}{% endif %}</p>
+  {% with r=h.latest %}{% if r %}
+  <p>Last readings: {{ r.taken_at|date:"D j M Y H:i" }} · {{ r.get_stage_display }}{% if r.result %} · <strong>{{ r.get_result_display }}</strong>{% endif %}</p>
+  {% else %}<p class="muted">No readings yet.</p>{% endif %}{% endwith %}
+  <a class="bigbtn go" href="{% url 'heads:reading_add' h.label %}">Add today's readings</a>
+  <a class="bigbtn" href="{% url 'heads:head' h.label %}">Open head {{ h.label }}</a>
+</div>
+{% empty %}
+<p>No heads recorded yet. Press <strong>Add a head</strong> and type the number written on it.</p>
+{% endfor %}
+
+<h2 id="backup">Backup</h2>
+<div class="card">
+  {% if backup.newest %}
+  <p>Last backup: <strong>{{ backup.newest_at|date:"D j M Y H:i" }}</strong> (UK time) · {{ backup.count }} kept on this Sandbells</p>
+  {% else %}<p class="stale">No backup has been made on this Sandbells yet.</p>{% endif %}
+  {% if backup.stale and backup.newest %}<p class="stale">The last backup is more than {{ stale_days }} days old.</p>{% endif %}
+  <form method="post" action="{% url 'heads:backup_now' %}">{% csrf_token %}
+    <button class="bigbtn go" type="submit">Back up now</button>
+  </form>
+  <p>To keep a copy on another computer, open this page from that computer's browser and press:</p>
+  {% if backup.newest %}<a class="bigbtn" href="{% url 'heads:backup_file' backup.newest.name %}">Download the last backup</a>{% endif %}
+  <a class="bigbtn" href="{% url 'heads:records_download' %}">Download head records</a>
+  <p class="help">The backup is the whole Sandbells database. Copies are kept in {{ backup.dir }}.</p>
+</div>
+
+<h2>Add records from a file</h2>
+<div class="card">
+  <p>Adds heads and readings from a downloaded head records file. Anything already here is left exactly as it is.</p>
+  <form method="post" action="{% url 'heads:records_add' %}" enctype="multipart/form-data">{% csrf_token %}
+    {{ file_form.file }}
+    <button class="bigbtn" type="submit">Add records from this file</button>
+  </form>
+</div>
+{% endblock %}
