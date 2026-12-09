@@ -32,6 +32,13 @@
  * Stop button freezes the drawing and the kept history (the Pico carries on),
  * Run carries on.  Over USB a report comes about once a second while strokes
  * are in progress, so the lines are coarse then; over /ws they are finer.
+ * Bench override (sandswing "bench"): the big button "Ignore tower (bench)" /
+ * "Listen to tower" under a rotating reflector, which always reads live and so
+ * would refuse every adjustment.  While the Pico holds the lease it is in
+ * every frame and ack as "bench"; the pill "BENCH: tower ignored" and the
+ * adjust buttons follow that, not the click.  It ends with the button, or by
+ * itself a few seconds after this page is left (the scope keep-alive stops).
+ * Bench only: the laser current is then measured during strokes.
  * Plain ES5 for Luakit/WebKit on a Pi 3.
  */
 (function () {
@@ -66,6 +73,13 @@
   // an on / off just acked wins over a heartbeat older than this (the
   // serial heartbeat comes every 10 s; sandswing serial_status.SERIAL_PERIOD_S)
   var LASER_HB_GRACE_MS = 15000;
+  var BENCH_PILL = "BENCH: tower ignored";
+  var BENCH_ON_WORD = "Ignore tower (bench)";
+  var BENCH_OFF_WORD = "Listen to tower";
+  var BENCH_HELD_HINT = "The tower is being ignored: adjusting and measuring go on while strokes " +
+    "are in progress. For the bench only. It ends with \u201c" + BENCH_OFF_WORD + "\u201d or when this page is left.";
+  var BENCH_ACK_MS = 5000;       // a "bad" ack this soon after the bench press is about it
+  var BENCH_TOWER_TEXT = "strokes in progress (tower ignored: bench)";
   var ALL_ACK_MS = 5000;         // a refusal this soon after an all on / off press is about it
   var OFF_WORD = "OFF";
   var BIG_STEP_LABEL = "10 %";   // sandswing tune.LASER_BIG_STEP_PCT (align "drive10")
@@ -80,6 +94,8 @@
     shown: 0, cards: {},
     off: {}, offAt: {},          // ch -> laser switched off; when an ack last said so
     allMsg: null, allState: null, allAt: 0, graphMs: GRAPH_MS,
+    bench: false,                // the Pico's bench lease, as it last reported it
+    benchBtn: null, benchMsg: null, benchAt: 0,
     after: 0, midiAfter: 0, pollTimer: null, polling: false, serialUp: false
   };
 
@@ -352,7 +368,7 @@
     card.stateEl.textContent = !active ? "not active" : (watching ? "watching" : "not watching");
     card.hint.textContent = laserTest ? LASER_TEST_HINT : active ? "" :
       "Nothing to watch or adjust: this channel is " + kindWord(kind) + ". Pick a head marked with a green dot.";
-    var quiet = S.tower === "inactive";
+    var quiet = S.tower === "inactive" || S.bench;   // the bench lease lifts the tower's refusal
     var noThr = inList(kind, NO_THRESHOLD);
     var busy = card.locked || !quiet || !active;
     card.thrB.dn.disabled = card.thrB.up.disabled = card.midB.disabled = busy || noThr;
@@ -420,6 +436,7 @@
       var old = S.want;
       S.want = want;
       if (old) send({ cmd: "align", ch: old, scope: false });
+      if (!want && S.bench) send({ cmd: "align", bench: false });   // nothing watched: no keep-alive for the lease
       if (want) {
         var c = cardFor(want);
         resetGraph(c);                           // a new watch: a new graph, running
@@ -452,13 +469,46 @@
     if (t === "inactive") {
       pill.className = "pill pill-ok";
       pill.textContent = "tower quiet";
+    } else if (S.bench) {
+      pill.className = "pill pill-busy";
+      pill.textContent = BENCH_TOWER_TEXT;
     } else {
       pill.className = "pill pill-busy";
       pill.textContent = "strokes in progress: adjusting paused";
     }
   }
 
+  /* the lease as the Pico reports it (frames, acks, info); anything else
+     (no link, page hidden) means we do not know: not shown as held */
+  function setBench(v) {
+    v = !!v;
+    var changed = S.bench !== v;
+    S.bench = v;
+    var pill = $("align-benchpill");
+    if (pill) {
+      pill.className = v ? "pill pill-bench" : "pill";
+      pill.textContent = v ? BENCH_PILL : "";
+    }
+    if (S.benchBtn) {
+      S.benchBtn.textContent = v ? BENCH_OFF_WORD : BENCH_ON_WORD;
+      S.benchBtn.className = "benchbtn " + (v ? "bench-off" : "bench-on");
+    }
+    if (S.benchMsg && changed) {
+      S.benchMsg.textContent = v ? BENCH_HELD_HINT : "";
+      S.benchMsg.className = "benchmsg";
+    }
+    if (changed) {
+      setTower(S.tower);                         // its pill says whether the strokes are being ignored
+      refreshAll();
+    }
+  }
+
+  function takeBench(b) {
+    if (typeof b.bench === "boolean") setBench(b.bench);
+  }
+
   function setLink(cls, text) {
+    if (cls !== "pill-ok") setBench(false);
     var p = $("align-link");
     if (!p) return;
     p.className = "pill " + cls;
@@ -608,6 +658,50 @@
     refreshCard(card);
   }
 
+  /* the button above the head buttons (#align-bench): one big toggle */
+  function makeBenchBar() {
+    var bar = $("align-bench");
+    if (!bar) return;
+    bar.innerHTML = "";
+    var b = el("button", "benchbtn bench-on", BENCH_ON_WORD);
+    b.type = "button";
+    b.title = "Bench only: adjust and measure even though the tower reads live (a rotating reflector)";
+    b.addEventListener("click", benchPress);
+    S.benchBtn = b;
+    S.benchMsg = el("span", "benchmsg", "");
+    bar.appendChild(b);
+    bar.appendChild(S.benchMsg);
+  }
+
+  function benchMsg(text, refused) {
+    if (!S.benchMsg) return;
+    S.benchMsg.textContent = text;
+    S.benchMsg.className = "benchmsg" + (refused ? " refused" : "");
+  }
+
+  function benchPress() {
+    // a lease needs a head being watched (it rides on that keep-alive); giving it back always works
+    if (!S.bench && !S.want) {
+      benchMsg("Pick a head marked with a green dot first: the lease goes with the watching.", true);
+      return;
+    }
+    if (!send({ cmd: "align", bench: !S.bench })) {
+      benchMsg("Not connected to the concentrator.", true);
+      return;
+    }
+    S.benchAt = Date.now();
+    benchMsg(S.bench ? "Listening to the tower again…" : "Asking the concentrator to ignore the tower…", false);
+  }
+
+  function onBenchAck(b) {
+    if (b.ok) {
+      setBench(b.bench);
+      benchMsg(b.bench ? BENCH_HELD_HINT : "Listening to the tower again.", false);
+    } else {
+      benchMsg("Not changed: " + (b.why || "refused"), true);
+    }
+  }
+
   function keepAlive() {
     var now = Date.now();
     if (S.want) {
@@ -627,6 +721,7 @@
     var b = m.body || {};
     var card = S.cards[b.ch];
     setTower(b.tower);
+    takeBench(b);
     if (!card || b.ch !== S.want) return;       // a late frame of a head we stopped watching
     if (!card.frozen) recordFrame(card, b, Date.now());   // Stop: nothing new is kept
     refreshKey(card, b);
@@ -670,7 +765,13 @@
     var b = m.body || {};
     var card = S.cards[b.ch];
     setTower(b.tower);
+    if (b.what === "bench") {
+      onBenchAck(b);
+      return;
+    }
     if (b.what === "bad") {
+      // firmware without the lease answers the command as unknown
+      if (Date.now() - S.benchAt < BENCH_ACK_MS) benchMsg("Not changed: this concentrator has no bench override (update its firmware).", true);
       // an all on / off the concentrator did not take (older firmware) must not vanish
       if (Date.now() - S.allAt < ALL_ACK_MS) allMsg("Not changed: " + (b.why || "refused"), true);
       return;
@@ -706,6 +807,7 @@
     S.kinds = b.kinds || [];
     S.ptCh = b.pt && b.pt.ch ? b.pt.ch : 0;
     setTower(b.tower);
+    takeBench(b);
     takeOffList(b.lasers_off);
     kindsChanged();
   }
@@ -1160,6 +1262,7 @@
     if (CFG.graphMs) S.graphMs = CFG.graphMs;
     S.sel = storedHead();                       // #head=N, else sessionStorage, else the first active head
     makeLasersBar();
+    makeBenchBar();
     setInterval(drawAll, DRAW_MS);
     window.addEventListener("hashchange", function () {
       var n = 0;
@@ -1169,6 +1272,8 @@
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") {
         if (S.want) send({ cmd: "align", ch: S.want, scope: false });
+        if (S.bench) send({ cmd: "align", bench: false });   // leaving: give the lease back at once
+        setBench(false);
         stopTimers();
         try { if (S.sock) S.sock.close(); } catch (e) {}
         S.sock = null;
@@ -1179,6 +1284,7 @@
     });
     window.addEventListener("beforeunload", function () {
       if (S.want) send({ cmd: "align", ch: S.want, scope: false });
+      if (S.bench) send({ cmd: "align", bench: false });
     });
     connect();
   }

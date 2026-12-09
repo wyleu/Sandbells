@@ -458,7 +458,7 @@ SERIAL_CMD_MAX_B = 256          # one command (sandswing align_scope.MSG_MAX_B)
 SERIAL_CMD_QUEUE_MAX_B = 2048   # bytes waiting for the port; more: dropped (counted)
 SERIAL_CMD_NAME = "align"       # the only command the page may send
 SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
-                   "drive10", "laser", "lasers")                     # align_scope._KEYS
+                   "drive10", "laser", "lasers", "bench")             # align_scope._KEYS
 SERIAL_CMD_MAX_CH = 16          # a channel number above this is refused here already
 SERIAL_HEADS_PATH = "/run/sandbells-ingest/serial_heads.json"
 SERIAL_HEADS_ENV = "SANDBELLS_SERIAL_HEADS"
@@ -494,6 +494,8 @@ HEADS_CC_FLAGS = 103
 HEADS_CC_ACK_WHAT = 104
 HEADS_CC_ACK_WHY = 105
 HEADS_CC_SEQ = 106
+HEADS_CC_BENCH = 118            # frame and ack reports: 1 the bench lease ("Ignore tower") is held;
+                                # absent (older firmware): not held
 HEADS_CC_THR = 20
 HEADS_CC_RB = 21
 HEADS_CC_DRV = 22
@@ -515,13 +517,14 @@ HEADS_FLAG_QUIET = 8
 HEADS_FLAG_SCOPE = 16
 HEADS_WHAT = {1: "thr", 2: "drive", 3: "scope", 4: "bad", 5: "thr_mid",
               # 6-13: the line-up and chatter test (main only)
-              14: "drive10", 15: "laser_on", 16: "laser_off", 17: "lasers_on", 18: "lasers_off"}
+              14: "drive10", 15: "laser_on", 16: "laser_off", 17: "lasers_on", 18: "lasers_off",
+              19: "bench"}
 HEADS_WHY = {1: "not an active head", 2: "tower not quiet: strokes in progress",
              3: "survey running", 4: "old head has no threshold", 5: "too fast",
              6: "at limit", 7: "laser is off", 8: "laser current over its limit",
              9: "busy", 10: "timeout", 11: "head gone", 12: "low memory",
              13: "bad command",
-             24: "laser test head: no PT side", 127: "refused"}
+             24: "laser test head: no PT side", 25: "scope not running", 127: "refused"}
 HEADS_TOWER_QUIET = "inactive"  # what align.js calls a quiet tower
 HEADS_TOWER_BUSY = "active"
 # the page's trace from MIDI: one sample per report (beam low if any low

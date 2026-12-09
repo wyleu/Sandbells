@@ -15,6 +15,10 @@ current only; a missing field does not make it busy.  The trace is one
 sample per report (low if the beam was broken at any sample since the
 last report), the last HEADS_TRACE_MS of them: coarse, but it shows a
 break; the page keeps the reports as a graph over time.
+
+"bench" is the Pico's bench lease ("Ignore tower", sandswing bench_lease.py;
+CC 118 in frame and ack reports): the tower refusals are lifted while the
+page keeps it alive.  Absent from an older Pico's reports: not held.
 """
 
 import binascii
@@ -111,7 +115,8 @@ class HeadsCcDecoder:
                     "ch": ch or None, "ok": why == 0,
                     "why": None if why == 0 else C.HEADS_WHY.get(why, C.HEADS_WHY[127]),
                     "thr": _duty(_v14(raw, C.HEADS_CC_THR)),
-                    "drv": _duty(_v14(raw, C.HEADS_CC_DRV)), "tower": tower, "via": "midi"}
+                    "drv": _duty(_v14(raw, C.HEADS_CC_DRV)), "tower": tower,
+                    "bench": bool(raw.get(C.HEADS_CC_BENCH, 0)), "via": "midi"}
             return {"schema": C.SERIAL_HB_SCHEMA, "type": "align_ack", "body": body}
         if not ch:
             return None
@@ -134,5 +139,6 @@ class HeadsCcDecoder:
                 "pt": _volts(_v14(raw, C.HEADS_CC_PT)),
                 "pt_span": _volts(_v14(raw, C.HEADS_CC_PT_SPAN)),
                 "tower": tower, "busy": bool(flags & C.HEADS_FLAG_BUSY),
+                "bench": bool(raw.get(C.HEADS_CC_BENCH, 0)),
                 "seq": raw.get(C.HEADS_CC_SEQ), "via": "midi"}
         return {"schema": C.SERIAL_HB_SCHEMA, "type": "align", "body": body}

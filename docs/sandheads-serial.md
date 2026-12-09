@@ -6,7 +6,7 @@ the Pico's data port open (or `?via=serial` / `?via=ws`).
 
 * **Commands, page -> Pico:** POST `/farm/heads/serial/cmd/` (CSRF) ->
   checked (`events/serialheads.check_command`: only `{"cmd":"align"}`
-  with ch 1-16 and a ±1 step, `thr_mid`, `scope` or `info`) -> unix
+  with ch 1-16 and a ±1 step, `thr_mid`, `scope` or `info`; also `lasers` and `bench`, one bool and no ch) -> unix
   datagram `/run/sandbells-ingest/serial_cmd.sock` -> `ingest_serial`
   (still the one owner of `/dev/ttyACM1`) checks again and writes the line.
   503: ingest_serial is not listening.
@@ -31,6 +31,15 @@ the Pico's data port open (or `?via=serial` / `?via=ws`).
   threshold (wanted and read back), the PT level and the laser current as
   lines over the last 2 s / 10 s / 1 min next to the comparator, with a
   Stop / Run button to freeze it.
+* **Ignore tower (bench):** `{"cmd":"align","bench":true|false}` (a bool, no
+  channel; relayed like the others) takes or gives back the Pico's bench
+  lease (sandswing `docs/align-scope.md` "Bench override"): the tower-quiet
+  refusals are lifted while the page keeps its scope alive, and it ends by
+  itself a few seconds after the page is left.  The Pico reports it in every
+  frame and ack (CC 118, `HEADS_CC_BENCH`; `headscc` puts `bench` in the doc;
+  absent = older Pico = not held), and the page's gold "BENCH: tower ignored"
+  label and its adjust buttons follow that.  For the bench only: the Pico
+  then measures the laser current during strokes.
 
 ## PT level log
 

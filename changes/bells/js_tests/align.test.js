@@ -41,7 +41,7 @@ class El {
 function rig(cfg, opts) {
   opts = opts || {};
   const ids = {};
-  for (const id of ["align-main", "align-heads", "align-link", "align-tower", "align-lasers"]) { ids[id] = new El("x"); ids[id].id = id; }
+  for (const id of ["align-main", "align-heads", "align-link", "align-tower", "align-lasers", "align-bench", "align-benchpill"]) { ids[id] = new El("x"); ids[id].id = id; }
   const store = Object.assign({}, opts.store || {});
   const location = { hash: opts.hash || "" };
   const winListeners = {};
@@ -955,4 +955,129 @@ test("over USB while strokes are in progress a slow, whole report a second is en
     assert.equal(strokesIn(canvas.ctx, "#ff8bd0"), 0, "no laser current line: it was not measured");
     assert.equal(r.ids["align-tower"].textContent, "strokes in progress: adjusting paused");
   });
+});
+
+// ---- bench override: "Ignore tower (bench)" / "Listen to tower" ----
+
+const benchBtn = (r) => r.ids["align-bench"].children[0];
+const benchNote = (r) => r.ids["align-bench"].children[1];
+const pillText = (r) => r.ids["align-benchpill"].textContent;
+const benchRig = (cfg) => {
+  const r = rig(cfg);
+  const s = r.sockets[0];
+  s.open();
+  s.recv(r.msg("align_info", { kinds: r.kinds, tower: "active", bench: false }));
+  return { r, s };
+};
+const benchFrame = (r, s, over) => s.recv(r.msg("align", Object.assign(
+  { ch: 1, n: 16, dt: 20, gap: 20, bits: "ffff", ma: 4.9, ma_on: 4.9, rb: 32768, thr: 32768, drv: 65535,
+    tower: "active", busy: true, bench: false }, over || {})));
+
+test("bench: one big plain toggle; the pill and the buttons follow the Pico's report, not the click", () => {
+  const { r, s } = benchRig();
+  const b = benchBtn(r);
+  assert.equal(b.textContent, "Ignore tower (bench)");
+  assert.match(b.className, /benchbtn/);
+  assert.equal(pillText(r), "");                              // nothing until the Pico says so
+  const card = r.cards()[0];
+  assert.equal(r.buttons(card, "+")[0].disabled, true);        // strokes in progress: adjusting paused
+  b.click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", bench: true });
+  assert.equal(pillText(r), "");                              // clicked, not yet held
+  assert.equal(b.textContent, "Ignore tower (bench)");
+  s.recv(r.msg("align_ack", { what: "bench", ch: null, ok: true, why: null, tower: "active", bench: true }));
+  assert.equal(pillText(r), "BENCH: tower ignored");
+  assert.match(r.ids["align-benchpill"].className, /pill-bench/);
+  assert.equal(b.textContent, "Listen to tower");
+  assert.match(benchNote(r).textContent, /For the bench only/);
+  // the tower still reads live, but the buttons work: the lease is what counts
+  assert.equal(r.ids["align-tower"].textContent, "strokes in progress (tower ignored: bench)");
+  assert.equal(r.buttons(card, "+")[0].disabled, false);
+  b.click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", bench: false });
+  assert.equal(pillText(r), "BENCH: tower ignored");          // until the Pico says it let go
+  benchFrame(r, s, { bench: false });
+  assert.equal(pillText(r), "");
+  assert.equal(b.textContent, "Ignore tower (bench)");
+  assert.equal(r.buttons(card, "+")[0].disabled, true);
+  assert.equal(r.ids["align-tower"].textContent, "strokes in progress: adjusting paused");   // the plain words are back
+});
+
+test("bench: the frames carry the truth: a lapse on the Pico shows at once", () => {
+  const { r, s } = benchRig();
+  benchFrame(r, s, { bench: true });
+  assert.equal(pillText(r), "BENCH: tower ignored");
+  assert.equal(r.buttons(r.cards()[0], "−")[0].disabled, false);
+  benchFrame(r, s, { bench: false });                         // the keep-alive lapsed on the Pico
+  assert.equal(pillText(r), "");
+  assert.equal(r.buttons(r.cards()[0], "−")[0].disabled, true);
+  // firmware without the lease: no field, never shown as held
+  benchFrame(r, s, { bench: undefined });
+  assert.equal(pillText(r), "");
+});
+
+test("bench: a refusal is said in words; firmware without it says so", () => {
+  const { r, s } = benchRig();
+  benchBtn(r).click();
+  s.recv(r.msg("align_ack", { what: "bench", ch: null, ok: false, why: "scope not running", tower: "active", bench: false }));
+  assert.equal(benchNote(r).textContent, "Not changed: scope not running");
+  assert.match(benchNote(r).className, /refused/);
+  assert.equal(pillText(r), "");
+  benchBtn(r).click();
+  s.recv(r.msg("align_ack", { what: "bad", ch: null, ok: false, why: "unknown key", tower: "active" }));
+  assert.match(benchNote(r).textContent, /no bench override/);
+});
+
+test("bench: with no head being watched the button asks for one and sends nothing", () => {
+  const r = rig();
+  const s = r.sockets[0];
+  s.open();
+  s.recv(r.msg("align_info", { kinds: ["empty", "empty", "head_new"], tower: "active" }));
+  r.tabs()[0].click();                                        // an inactive head: nothing watched
+  const n = s.sent.length;
+  benchBtn(r).click();
+  assert.equal(s.sent.length, n);
+  assert.match(benchNote(r).textContent, /Pick a head/);
+});
+
+test("bench: it is given back when the page stops watching, is hidden or is left; the pill goes with the link", () => {
+  let { r, s } = benchRig();
+  benchFrame(r, s, { bench: true });
+  r.tabs()[2].click();                                        // an empty channel: no keep-alive for the lease
+  assert.deepEqual(s.sent.filter((m) => "bench" in m), [{ cmd: "align", bench: false }]);
+  ({ r, s } = benchRig());
+  benchFrame(r, s, { bench: true });
+  r.document.visibilityState = "hidden";
+  r.listeners.visibilitychange();
+  assert.deepEqual(s.sent.filter((m) => "bench" in m), [{ cmd: "align", bench: false }]);
+  assert.equal(pillText(r), "");
+  ({ r, s } = benchRig());
+  benchFrame(r, s, { bench: true });
+  r.winListeners.beforeunload();
+  assert.deepEqual(s.sent.filter((m) => "bench" in m), [{ cmd: "align", bench: false }]);
+  ({ r, s } = benchRig());
+  benchFrame(r, s, { bench: true });
+  s.close();                                                  // link lost: we do not know any more
+  assert.equal(pillText(r), "");
+});
+
+test("bench: no lease is asked for, and nothing extra is sent, unless the button is pressed", () => {
+  const { r, s } = benchRig();
+  r.timers.filter((t) => t.kind === "i" && t.ms === 2000).forEach((t) => t.fn());
+  assert.deepEqual(s.sent.filter((m) => "bench" in m), []);
+});
+
+test("bench over USB: POSTed with the CSRF token; the pill comes from the MIDI report", () => {
+  const r = rig(SERIAL);
+  serialUp(r);
+  benchBtn(r).click();
+  const p = posts(r).pop();
+  assert.deepEqual(p.body, { cmd: "align", bench: true });
+  assert.equal(p.headers["X-CSRFToken"], "tok+en");
+  assert.equal(pillText(r), "");
+  serialUp(r, { midi: { running: true, connected: true, n: 1, age_ms: 100, items: [
+    { schema: SCHEMA, type: "align_ack", body: { what: "bench", ch: null, ok: true, why: null, thr: null, drv: null,
+                                                  tower: "active", bench: true, via: "midi" } }] } });
+  assert.equal(pillText(r), "BENCH: tower ignored");
+  assert.equal(benchBtn(r).textContent, "Listen to tower");
 });

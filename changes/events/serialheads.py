@@ -61,6 +61,12 @@ def check_command(doc):
         if not isinstance(doc["lasers"], bool) or len(doc) != 2:
             raise ValueError("bad lasers")
         out["lasers"] = doc["lasers"]
+    elif "bench" in doc:
+        # "Ignore tower (bench)": the lease that lifts the tower refusals (sandswing
+        # bench_lease.py); no ch; it lapses with the scope keep-alive
+        if not isinstance(doc["bench"], bool) or len(doc) != 2:
+            raise ValueError("bad bench")
+        out["bench"] = doc["bench"]
     else:
         ch = doc.get("ch")
         if not _int(ch) or not 1 <= ch <= C.SERIAL_CMD_MAX_CH:

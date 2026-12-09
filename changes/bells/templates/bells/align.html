@@ -20,6 +20,7 @@
       </div>
       <span id="align-link" class="pill pill-wait">connecting…</span>
       <span id="align-tower" class="pill pill-wait"></span>
+      <span id="align-benchpill" class="pill"></span>
       <span class="right">{% include "events/mini_clock.html" %}</span>
     </div>
   </header>
@@ -27,10 +28,13 @@
   <p id="align-note">Live adjustments only (the −, +, ±10 % and laser on / off buttons): they are <strong>not saved</strong> to settings.json,
     and a reboot returns the head to its saved values.
     The graph shows the comparator, the threshold, the PT level (head 1 only) and the laser current as time goes by; <strong>Stop</strong> freezes it so you can look, <strong>Run</strong> carries on.
+    Under a rotating reflector the tower always reads live: the blue <strong>Ignore tower (bench)</strong> button lets the adjust buttons work anyway (bench only; the gold <strong>BENCH</strong> label shows while the concentrator is doing it, and it ends when you press <strong>Listen to tower</strong> or leave this page).
     {% if cfg %}<a id="align-ptlog" href="{{ cfg.serial.logUrl }}?days=7">PT level log (CSV, last 7 days)</a>{% endif %}
     <a id="align-records" href="{% url 'heads:list' %}">Head records (acceptance readings, backup)</a></p>
 
   <div id="align-lasers" aria-label="every laser"></div>
+
+  <div id="align-bench" aria-label="bench override"></div>
 
   <nav id="align-heads" role="tablist" aria-label="heads"></nav>
 

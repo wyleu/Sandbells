@@ -130,6 +130,12 @@ class AlignPageTests(TestCase):
         self.assertNotIn("{#", body)
         self.assertNotIn("live-events", body)
 
+    def test_the_page_has_the_bench_override_places(self, _):
+        body = self.client.get(reverse("farm_heads")).content.decode()
+        self.assertIn('id="align-bench"', body)         # the one big toggle goes here
+        self.assertIn('id="align-benchpill"', body)     # "BENCH: tower ignored", driven by the Pico
+        self.assertIn("Ignore tower (bench)", body)
+
     def test_no_red_on_the_page(self, _):
         body = strip_comments(self.client.get(reverse("farm_heads")).content.decode())
         self.assertNotRegex(body, r"(?i)\bred\b")

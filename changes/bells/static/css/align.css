@@ -66,6 +66,7 @@ header#align-header { flex: 0 0 auto; }
 .pill-wait { color: #d9c9a0; }
 .pill-ok { color: #9be39b; background: #1b3a22; border-color: #2f6b3d; }
 .pill-busy { color: #ffd978; background: #40341a; border-color: #8a7330; }
+.pill-bench { color: #2a1d05; background: #ffc94d; border-color: #a8811f; font-weight: 700; font-size: 1rem; }
 
 #align-note {
   flex: 0 0 auto;
@@ -105,6 +106,30 @@ button.laserbtn { margin-top: 0.3rem; align-self: flex-start; }
 .allstate { font-size: 1.05rem; color: #ffd978; }
 .allmsg { font-size: 0.95rem; color: #9be39b; }
 .allmsg.refused { color: #ffd978; }
+/* bench override: one big toggle (blue to start, green to go back), and the pill in the top line */
+#align-bench {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.8rem 0.1rem;
+}
+#align-bench:empty { display: none; }
+button.benchbtn {
+  font: inherit;
+  font-size: 1.3rem;
+  font-weight: 600;
+  min-height: 3rem;
+  padding: 0.45rem 1.2rem;
+  border-radius: 12px;
+  cursor: pointer;
+}
+button.bench-on { color: #0d1f33; background: #9ec9ff; border: 2px solid #3d6ea8; }
+button.bench-off { color: #10260f; background: #8fe39a; border: 2px solid #2f6b3d; }
+button.benchbtn:active { border-color: #fff3cf; }
+.benchmsg { font-size: 0.95rem; color: #ffd978; max-width: 40rem; }
+.benchmsg.refused { color: #ffd978; font-weight: 600; }
 button.headtab.laseroff { border-color: #a8811f; }
 button.headtab .offw { font-size: 0.75rem; font-weight: 700; color: #2a1d05; background: #ffc94d;
   border-radius: 6px; padding: 0 0.3rem; }

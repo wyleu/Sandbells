@@ -30,6 +30,13 @@ RINGING_FULL = bytes.fromhex("bf6601bf6756bf143fbf347fbf152dbf3572bf167fbf367ebf
 # frame(1, CLEAR|STUCK|SCOPE, ...): not quiet only because of stuck heads; the mA is fresh
 STUCK_FULL = bytes.fromhex("bf6601bf6731bf143fbf347fbf152dbf3572bf167fbf367ebf1703bf376abf180abf381e"
                            "bf1900bf3914bf6a01")
+# frame(1, BROKE|BUSY|SCOPE|LIT_LOW, ..., bench=True): strokes in progress, bench lease held
+# (sandswing heads_cc.CcOut.frame with CC 118)
+BENCH_FULL = bytes.fromhex("bf6601bf6756bf7601bf143fbf347fbf152dbf3572bf167fbf367ebf1703bf376abf180a"
+                           "bf381ebf1900bf3914bf6a01")
+# ack(None, "bench", ok, ..., SCOPE, bench=True) and the refusal "scope not running"
+ACK_BENCH = bytes.fromhex("bf6600bf6710bf7601bf6813bf6900bf147fbf347fbf167fbf367fbf0e7fbf2e7fbf6a02")
+ACK_BENCH_NO = bytes.fromhex("bf6600bf6700bf7600bf6813bf6919bf147fbf347fbf167fbf367fbf0e7fbf2e7fbf6a03")
 # ack(1, "thr_mid", ok, 32768, 65535, QUIET)
 ACK_MID = bytes.fromhex("bf6601bf6708bf6805bf6900bf143fbf347fbf167fbf367ebf6a01")
 # ack(2, "thr", "tower not quiet: ...", 30000, 60000, 0)
@@ -115,6 +122,18 @@ class Decoder(SimpleTestCase):
         d, docs = decode(STUCK_FULL)
         b = docs[0]["body"]
         self.assertEqual((b["tower"], b["busy"], b["thr"], b["ma"]), ("active", False, 32768, 4.9))
+
+    def test_bench_lease_is_the_picos_flag_and_absent_means_not_held(self):
+        d, docs = decode(FULL, RINGING_FULL, BENCH_FULL)
+        self.assertEqual([x["body"]["bench"] for x in docs], [False, False, True])
+        b = docs[2]["body"]
+        self.assertEqual((b["tower"], b["busy"], b["thr"], b["pt"]), ("active", True, 32768, 1.31))
+        d, docs = decode(ACK_BENCH, ACK_BENCH_NO, ACK_MID)
+        on, no, other = (x["body"] for x in docs)
+        self.assertEqual((on["what"], on["ok"], on["bench"], on["ch"]), ("bench", True, True, None))
+        self.assertEqual((no["what"], no["ok"], no["bench"], no["why"]),
+                         ("bench", False, False, "scope not running"))
+        self.assertFalse(other["bench"])
 
     def test_trace_window(self):
         d, docs = decode(*([FULL] * 10), step=500)
@@ -243,6 +262,12 @@ class Views(TestCase):
         self.assertEqual((r.status_code, r.json()), (200, {"ok": True}))
         self.assertEqual(inbox.take(), [b'{"cmd":"align","ch":1,"thr_mid":true}\n'])
         self.assertEqual(self.post({"cmd": "align", "ch": 1, "laser": 1}).status_code, 400)
+        # the bench lease: one bool, no channel
+        self.assertEqual(self.post({"cmd": "align", "bench": True}).status_code, 200)
+        self.assertEqual(inbox.take(), [b'{"cmd":"align","bench":true}\n'])
+        for bad in ({"cmd": "align", "bench": 1}, {"cmd": "align", "bench": True, "ch": 1},
+                    {"cmd": "align", "bench": "yes"}):
+            self.assertEqual(self.post(bad).status_code, 400, bad)
         self.assertEqual(self.client.get(reverse("farm_heads_serial_cmd")).status_code, 405)
 
     def test_poll_merges_midi_and_serial(self):
