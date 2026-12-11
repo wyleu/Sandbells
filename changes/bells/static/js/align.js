@@ -32,6 +32,15 @@
  * Stop button freezes the drawing and the kept history (the Pico carries on),
  * Run carries on.  Over USB a report comes about once a second while strokes
  * are in progress, so the lines are coarse then; over /ws they are finer.
+ * MIDI marks (sandswing midi_marks.py, over /ws only): each note ON and note
+ * OFF the concentrator sent for the head on show is drawn on the graph, ON as
+ * a lime filled triangle pointing up on a solid line, OFF as a white outlined
+ * triangle pointing down on a dashed line, with a big plain key under the graph
+ * and a "Last MIDI note" readout.  A mark is placed by when its frame arrived
+ * minus its age (ms before the frame was made), exactly as the comparator
+ * samples are, so the two line up; the marker is where the note was handed to
+ * MIDI, and in the 2 s view the ms after the beam change is written beside it.
+ * Marks are kept and frozen with the rest of the graph.
  * Bench override (sandswing "bench"): the big button "Ignore tower (bench)" /
  * "Listen to tower" under a rotating reflector, which always reads live and so
  * would refuse every adjustment.  While the Pico holds the lease it is in
@@ -60,6 +69,19 @@
   var HIST_KEEP_MS = 65000;      // the longest window, and a little over
   var HIST_MAX = 600;            // frames kept at most (a frame every 200 ms for 65 s is 325)
   var EDGES_MAX = 3000;          // comparator changes kept at most
+  var MARKS_MAX = 400;           // MIDI marks kept at most (a head gives a few a second at most)
+  // the order in one frame's "mk" record (sandswing midi_marks.MK_*)
+  var MK_AGE = 0, MK_ON = 1, MK_NOTE = 2, MK_VEL = 3, MK_LAG = 4, MK_WENT = 5;
+  var MARK_ON_COLOUR = "#b6ff3d";    // note ON: lime, filled triangle up, solid line
+  var MARK_OFF_COLOUR = "#f2f2f2";   // note OFF: white, outlined triangle down, dashed line
+  var MARK_HALF = 8;             // half the width of a marker triangle, px (big, plain)
+  var MARK_LINE_DASH = [5, 4];
+  var MARK_UNSENT_ALPHA = 0.45;  // a note no MIDI port took is drawn faint
+  var MARK_TEXT_MAX_MS = 2000;   // the ms-after-the-beam-change text only in the 2 s view
+  var MARK_ON_KEY = "\u25B2 MIDI note ON";
+  var MARK_OFF_KEY = "\u25BD MIDI note OFF";
+  var MARK_OLD_TEXT = "MIDI marks: this Pico has no marks yet (needs the newer sandswing)";
+  var MARK_USB_TEXT = "MIDI marks: only over the Wi-Fi link, not over USB";
   var HOLD_MAX_MS = 5000;        // a value is held on the graph this long; then the line ends (no data)
   var VOLT_MIN_SPAN = 0.4;       // the volts scale is never narrower than this
   var MA_STEP = 5;               // the mA scale tops out at a whole multiple of this
@@ -247,17 +269,23 @@
     bar.appendChild(wins);
     left.appendChild(bar);
     card.canvas = el("canvas", "scope ptside");
-    card.canvas.setAttribute("aria-label", "comparator, threshold, PT level and laser current over time");
+    card.canvas.setAttribute("aria-label", "comparator, threshold, PT level, laser current and MIDI notes over time");
     left.appendChild(card.canvas);
     var key = el("div", "graphkey ptside");
     card.keyThr = el("span", "key key-thr", "Threshold wanted");
     card.keyRb = el("span", "key key-rb", "Threshold read back");
     card.keyPt = el("span", "key key-pt", "PT level (Orange/White, head 1 only)");
     card.keyMa = el("span", "key key-ma", "Laser current (when measured)");
+    card.keyOn = el("span", "key key-mk-on", MARK_ON_KEY);
+    card.keyOff = el("span", "key key-mk-off", MARK_OFF_KEY);
+    card.keyMk = el("span", "key key-mk-note", "");
     key.appendChild(card.keyThr);
     key.appendChild(card.keyRb);
     key.appendChild(card.keyPt);
     key.appendChild(card.keyMa);
+    key.appendChild(card.keyOn);
+    key.appendChild(card.keyOff);
+    key.appendChild(card.keyMk);
     left.appendChild(key);
     refreshGraphBar(card);
     card.hint = el("div", "hint", "");
@@ -273,12 +301,15 @@
     card.thrR = readout("Threshold duty");
     card.drvR = readout("Laser drive duty");
     card.pt = readout("PT level (Orange/White)");
+    card.midiR = readout("Last MIDI note");
     card.rb.box.className = card.thrR.box.className = card.pt.box.className = "ptside";
+    card.midiR.box.className = "ptside";
     r.appendChild(card.ma.box);
     r.appendChild(card.rb.box);
     r.appendChild(card.thrR.box);
     r.appendChild(card.drvR.box);
     r.appendChild(card.pt.box);
+    r.appendChild(card.midiR.box);
     right.appendChild(r);
 
     var n = el("div", "nudges");
@@ -736,6 +767,7 @@
     card.rb.val.textContent = b.rb === null || b.rb === undefined ? "—" : String(b.rb);
     card.rb.sub.textContent = volts(b.rb);
     showPt(card, b);
+    showMidi(card, b);
     // only the laser current is old while strokes are in progress (no mux then);
     // the threshold readback and the PT level are read live
     card.ma.val.className = "val" + (b.busy ? " stale" : "");
@@ -956,6 +988,7 @@
   function resetGraph(card) {
     card.hist = [];          // one per frame: {t, thr, rb, pt (volts), ma (mA), brk}; null: none
     card.edges = [];         // the comparator: {t, bit} = the level from t on (bit -1: no data)
+    card.marks = [];         // the MIDI notes: {t, on, note, vel, lag, went}
     card.cmpRx = 0;          // when the last frame came in
     card.cmpT = 0;           // the time of the newest comparator sample kept
     card.cmpBit = -1;
@@ -1007,8 +1040,27 @@
     });
     card.brk = false;
     var cut = rx - HIST_KEEP_MS;
+    recordMarks(card, b, rx, cut);
     while (card.hist.length > 1 && (card.hist[1].t < cut || card.hist.length > HIST_MAX)) card.hist.shift();
     while (card.edges.length > 1 && (card.edges[1].t < cut || card.edges.length > EDGES_MAX)) card.edges.shift();
+  }
+
+  /* The MIDI notes in one frame ("mk": [age ms, on, note, velocity, lag ms,
+     went]): placed by when the frame came in minus the age, as the comparator
+     samples are, so a note lines up with the edge that made it. */
+  function recordMarks(card, b, rx, cut) {
+    var mk = b.mk;
+    if (mk && mk.length) {
+      for (var i = 0; i < mk.length; i++) {
+        var m = mk[i];
+        if (!m || !isNum(m[MK_AGE]) || !isNum(m[MK_NOTE])) continue;
+        card.marks.push({
+          t: rx - m[MK_AGE], on: m[MK_ON] === 1, note: m[MK_NOTE], vel: m[MK_VEL],
+          lag: isNum(m[MK_LAG]) ? m[MK_LAG] : 0, went: m[MK_WENT] === 1
+        });
+      }
+    }
+    while (card.marks.length && (card.marks[0].t < cut || card.marks.length > MARKS_MAX)) card.marks.shift();
   }
 
   /* Stop freezes the drawing and the history (the head carries on); Run
@@ -1054,6 +1106,24 @@
     card.keyPt.className = pt ? "key key-pt" : "key key-pt off";
     card.keyPt.textContent = pt ? "PT level (Orange/White, head 1 only)" :
       "PT level: not on this head (only head 1 has the wire)";
+    var mk = Array.isArray(b.mk);
+    card.keyOn.className = mk ? "key key-mk-on" : "key key-mk-on off";
+    card.keyOff.className = mk ? "key key-mk-off" : "key key-mk-off off";
+    card.keyMk.textContent = mk ? "" : (CFG.via === "serial" || b.via === "midi" ? MARK_USB_TEXT : MARK_OLD_TEXT);
+  }
+
+  /* the newest note this frame brought, in words (it keeps moving while the graph is stopped) */
+  function showMidi(card, b) {
+    var mk = b.mk, m = null;
+    if (!mk || !mk.length) return;
+    for (var i = mk.length - 1; i >= 0 && !m; i--) {
+      if (mk[i] && isNum(mk[i][MK_NOTE])) m = mk[i];
+    }
+    if (!m) return;
+    card.midiR.val.textContent = (m[MK_ON] === 1 ? "ON " : "OFF ") + m[MK_NOTE];
+    card.midiR.sub.textContent = m[MK_WENT] === 1 ?
+      "handed to MIDI " + (isNum(m[MK_LAG]) ? m[MK_LAG] : 0) + " ms after the beam change" :
+      "no MIDI port took it";
   }
 
   /* ---- the graph ----------------------------------------------------------- */
@@ -1108,6 +1178,48 @@
       }
     }
     return lo === null ? null : [lo, hi];
+  }
+
+  /* the MIDI notes: a line up the graph and a big triangle at the foot, ON
+     lime / filled / up / solid, OFF white / outlined / down / dashed */
+  function drawMarks(g, card, t0, end, xOf, laneT, plotB) {
+    var yTri = plotB - MARK_HALF - 3;
+    var text = S.graphMs <= MARK_TEXT_MAX_MS;
+    for (var i = 0; i < card.marks.length; i++) {
+      var m = card.marks[i];
+      if (m.t < t0 || m.t > end) continue;
+      var x = Math.round(xOf(m.t)) + 0.5;
+      var col = m.on ? MARK_ON_COLOUR : MARK_OFF_COLOUR;
+      g.globalAlpha = m.went ? 1 : MARK_UNSENT_ALPHA;
+      g.strokeStyle = col;
+      g.fillStyle = col;
+      g.lineWidth = 1.5;
+      g.setLineDash(m.on ? [] : MARK_LINE_DASH);
+      g.beginPath();
+      g.moveTo(x, laneT);
+      g.lineTo(x, yTri - MARK_HALF);
+      g.stroke();
+      g.setLineDash([]);
+      g.lineWidth = 2;
+      g.beginPath();
+      if (m.on) {                                   // pointing up, filled
+        g.moveTo(x, yTri - MARK_HALF);
+        g.lineTo(x + MARK_HALF, yTri + MARK_HALF);
+        g.lineTo(x - MARK_HALF, yTri + MARK_HALF);
+      } else {                                      // pointing down, outline only
+        g.moveTo(x, yTri + MARK_HALF);
+        g.lineTo(x + MARK_HALF, yTri - MARK_HALF);
+        g.lineTo(x - MARK_HALF, yTri - MARK_HALF);
+      }
+      g.closePath();
+      if (m.on) g.fill();
+      g.stroke();
+      if (text && m.lag > 0) {
+        g.font = "11px system-ui, sans-serif";
+        g.fillText("+" + m.lag + " ms", x + MARK_HALF + 2, yTri - 2);
+      }
+    }
+    g.globalAlpha = 1;
   }
 
   function drawCard(card, now) {
@@ -1238,6 +1350,8 @@
       drawSteps(g, card.hist, "ma", end, xOf, yM);
     }
 
+    drawMarks(g, card, t0, end, xOf, laneT, plotB);
+
     if (card.frozen) {
       g.fillStyle = "#ffd978";
       g.font = "bold 16px system-ui, sans-serif";
@@ -1293,7 +1407,7 @@
     start: start, decodeRuns: decodeRuns, parseHash: parseHash,
     kept: function (ch) {                       // what the graph holds (tests)
       var c = S.cards[ch];
-      return c ? { frames: c.hist.length, edges: c.edges.length, frozen: !!c.frozen } : null;
+      return c ? { frames: c.hist.length, edges: c.edges.length, marks: c.marks.length, frozen: !!c.frozen } : null;
     }
   };
 })();

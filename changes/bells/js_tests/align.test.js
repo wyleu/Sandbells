@@ -13,10 +13,11 @@ const SCHEMA = "sand.panel/v1";
 class Ctx {                       // canvas 2d recorder
   constructor() { this.calls = []; }
 }
-for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "fillText"]) {
+for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "fillText", "closePath", "setLineDash"]) {
   Ctx.prototype[m] = function (...a) { this.calls.push([m, ...a]); };
 }
 Ctx.prototype.stroke = function () { this.calls.push(["stroke", this.strokeStyle]); };   // with the colour it was drawn in
+Ctx.prototype.fill = function () { this.calls.push(["fill", this.fillStyle]); };
 
 class El {
   constructor(tag) {
@@ -140,8 +141,8 @@ test("a frame fills the readouts and draws the trace", () => {
                                      rb: 23500, thr: 23500, drv: 63000, tower: "inactive", busy: false }));
   const card = r.cards()[0];
   const vals = r.text(card, "val").map((e) => e.textContent);
-  assert.deepEqual(vals, ["4.9 mA", "23500", "35.9 %", "96.1 %", "—"]);   // no pt key: older firmware
-  assert.deepEqual(r.text(card, "sub").map((e) => e.textContent), ["", "1.18 V", "23500", "63000", ""]);
+  assert.deepEqual(vals, ["4.9 mA", "23500", "35.9 %", "96.1 %", "—", "—"]);   // no pt key: older firmware; no MIDI note yet
+  assert.deepEqual(r.text(card, "sub").map((e) => e.textContent), ["", "1.18 V", "23500", "63000", "", ""]);
   const canvas = card.find((e) => e.tag === "canvas")[0];
   tick(r);
   const fills = canvas.ctx.calls.filter((c) => c[0] === "fillRect");
@@ -547,8 +548,8 @@ test("a laser test head (laser side only): a plain word, laser current and drive
   // the trace, threshold readouts and buttons and the PT level are marked PT-side (hidden by the CSS)
   const pts = card.find((e) => / ?ptside\b/.test(e.className));
   assert.ok(pts.some((e) => e.tag === "canvas"), "trace");
-  assert.equal(pts.filter((e) => e.tag === "div").length, 6,
-               "Stop / Run bar, graph key, readback, threshold duty, PT level, threshold buttons");
+  assert.equal(pts.filter((e) => e.tag === "div").length, 7,
+               "Stop / Run bar, graph key, readback, threshold duty, PT level, last MIDI note, threshold buttons");
   assert.equal(r.buttons(card, "+")[0].disabled, true);              // threshold + (and hidden)
   const drvUp = r.buttons(card, "+")[1];
   assert.equal(drvUp.disabled, false);
@@ -908,7 +909,9 @@ test("the key names each line, and says plainly when a head has no PT wire or no
   const card = r.cards()[0];
   frame(r);
   assert.deepEqual(r.text(card, "key").map((e) => e.textContent),
-    ["Threshold wanted", "Threshold read back", "PT level (Orange/White, head 1 only)", "Laser current (when measured)"]);
+    ["Threshold wanted", "Threshold read back", "PT level (Orange/White, head 1 only)", "Laser current (when measured)",
+     "\u25B2 MIDI note ON", "\u25BD MIDI note OFF",
+     "MIDI marks: this Pico has no marks yet (needs the newer sandswing)"]);
   r.tabs()[1].click();                                      // head 2: old head, no threshold, no PT
   r.sockets[0].recv(r.msg("align", { ch: 2, n: 16, dt: 20, bits: "ffff", ma: 4.9, rb: null, thr: null,
                                      drv: 65535, pt: null, pt_span: null, tower: "inactive", busy: false }));
@@ -1080,4 +1083,165 @@ test("bench over USB: POSTed with the CSRF token; the pill comes from the MIDI r
                                                   tower: "active", bench: true, via: "midi" } }] } });
   assert.equal(pillText(r), "BENCH: tower ignored");
   assert.equal(benchBtn(r).textContent, "Listen to tower");
+});
+
+
+// ---- the MIDI marks: note ON / OFF on the graph (sandswing midi_marks.py, "mk" in each /ws frame) ----
+
+const ON_COL = "#b6ff3d", OFF_COL = "#f2f2f2";
+// mk record: [age ms, on, note, velocity, lag ms, went]
+const ON_65 = (age, lag) => [age, 1, 65, 100, lag === undefined ? 3 : lag, 1];
+const OFF_65 = (age, lag) => [age, 0, 65, 0, lag === undefined ? 1 : lag, 1];
+const markCols = [ON_COL, OFF_COL];
+const lineXs = (ctx) => {                                   // the x of each vertical mark line (not the time grid)
+  const xs = [];
+  let path = [];
+  for (const c of ctx.calls) {
+    if (c[0] === "beginPath") path = [];
+    else if (c[0] === "moveTo" || c[0] === "lineTo") path.push(c);
+    else if (c[0] === "stroke" && markCols.includes(c[1]) && path.length === 2 &&
+             path[0][1] === path[1][1] && path[1][2] > path[0][2]) xs.push(path[0][1]);
+  }
+  return xs;
+};
+const hasOff = (e) => e.className.split(" ").includes("off");
+const drawn = (r, canvas) => { canvas.ctx.calls = []; tick(r); return canvas.ctx; };
+
+test("MIDI marks: ON is a lime filled triangle on a solid line, OFF a white outlined one on a dashed line, with a key and a readout", () => {
+  withClock(100000, () => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    frame(r, { mk: [ON_65(600), OFF_65(300)] });
+    assert.equal(r.Align.kept(1).marks, 2);
+    const c = drawn(r, canvas);
+    assert.ok(strokesIn(c, ON_COL) >= 2, "ON: its line and its triangle");
+    assert.ok(c.calls.some((x) => x[0] === "fill" && x[1] === ON_COL), "ON is filled");
+    assert.ok(strokesIn(c, OFF_COL) >= 2, "OFF: its line and its triangle");
+    assert.ok(!c.calls.some((x) => x[0] === "fill" && x[1] === OFF_COL), "OFF is outlined only");
+    const dashes = c.calls.filter((x) => x[0] === "setLineDash").map((x) => JSON.stringify(x[1]));
+    assert.ok(dashes.includes("[5,4]"), "OFF's line is dashed");
+    assert.ok(dashes.includes("[]"), "ON's line is solid, and the dash is put back");
+    // the keys: big and plain, shown as live
+    const keys = r.text(card, "key");
+    const on = keys.find((e) => /key-mk-on/.test(e.className)), off = keys.find((e) => /key-mk-off/.test(e.className));
+    assert.equal(on.textContent, "\u25B2 MIDI note ON");
+    assert.equal(off.textContent, "\u25BD MIDI note OFF");
+    assert.ok(!hasOff(on));
+    assert.equal(keys.find((e) => /key-mk-note/.test(e.className)).textContent, "", "no 'old firmware' note");
+    // the readout: the newest note, in words
+    const midi = r.text(card, "val")[5], sub = r.text(card, "sub")[5];
+    assert.equal(midi.textContent, "OFF 65");
+    assert.equal(sub.textContent, "handed to MIDI 1 ms after the beam change");
+  });
+});
+
+test("MIDI marks line up with the comparator: both are placed from when the frame arrived", () => {
+  withClock(100000, () => {
+    const r = graphRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    // 16 samples, the last one low: the low run starts at the frame's arrival; a note of age 0 is at the same x
+    frame(r, { bits: "fffe", mk: [ON_65(0)] });
+    const c = drawn(r, canvas);
+    const lowX = c.calls.filter((x) => x[0] === "fillRect" && x[3] < 80 && x[2] > 0 && x[1] > 100).map((x) => x[1]);
+    const markX = lineXs(c);
+    assert.ok(markX.length === 1, "one mark line: " + markX);
+    assert.ok(lowX.length >= 1 && Math.abs(lowX[lowX.length - 1] - markX[0]) <= 1.5, "same x: " + lowX + " vs " + markX);
+    // and an age is time before that: 500 ms of a 10 s window is 5 % of the plot width back from 'now'
+    const r2 = graphRig();
+    const cv2 = r2.cards()[0].find((e) => e.tag === "canvas")[0];
+    frame(r2, { mk: [ON_65(500)] });
+    const x = lineXs(drawn(r2, cv2))[0];
+    const W = 400, MARGIN_L = 54, MARGIN_R = 50;
+    const want = MARGIN_L + (1 - 500 / 10000) * (W - MARGIN_L - MARGIN_R);
+    assert.ok(Math.abs(x - want) <= 1, x + " vs " + want);
+  });
+});
+
+test("MIDI marks follow the time window and the Stop / Run freeze", () => {
+  withClock(500000, (clk) => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    frame(r, { mk: [ON_65(100, 4)] });
+    clk.adv(5000);                                         // the note is now 5.1 s old
+    assert.equal(lineXs(drawn(r, canvas)).length, 1, "in the 10 s view");
+    r.buttons(card, "2 s")[0].click();
+    let c = drawn(r, canvas);
+    assert.equal(lineXs(c).length, 0, "not in the 2 s view");
+    assert.ok(!texts(c).some((x) => /ms$/.test(x)));
+    r.buttons(card, "1 min")[0].click();
+    assert.equal(lineXs(drawn(r, canvas)).length, 1, "in the 1 min view");
+    // ms after the beam change is written only in the 2 s view
+    r.buttons(card, "10 s")[0].click();
+    assert.ok(!texts(drawn(r, canvas)).includes("+4 ms"));
+    clk.adv(-4900);                                        // (the clock back: the note is 200 ms old)
+    r.buttons(card, "2 s")[0].click();
+    c = drawn(r, canvas);
+    assert.equal(lineXs(c).length, 1);
+    assert.ok(texts(c).includes("+4 ms"), texts(c).join("|"));
+    // Stop: frames carry on but no note is added, and the picture keeps what it had
+    r.buttons(card, "Stop")[0].click();
+    const k = r.Align.kept(1).marks;
+    clk.adv(200);
+    frame(r, { mk: [ON_65(50)] });
+    assert.equal(r.Align.kept(1).marks, k, "nothing new is kept while stopped");
+    assert.equal(r.text(card, "val")[5].textContent, "ON 65", "but the readout is live");
+    // Run keeps what was there and takes new notes again
+    r.buttons(card, "Run")[0].click();
+    frame(r, { mk: [OFF_65(10)] });
+    assert.equal(r.Align.kept(1).marks, k + 1);
+  });
+});
+
+test("MIDI marks are bounded: old ones go with the history, and never more than the limit", () => {
+  withClock(900000, (clk) => {
+    const r = graphRig();
+    frame(r, { mk: [ON_65(0)] });
+    clk.adv(70000);                                         // past what the longest window keeps
+    frame(r, { mk: [OFF_65(0)] });
+    assert.equal(r.Align.kept(1).marks, 1);
+    for (let i = 0; i < 100; i++) {                         // 100 frames of 8 notes at once
+      clk.adv(10);
+      frame(r, { mk: [ON_65(70), OFF_65(60), ON_65(50), OFF_65(40), ON_65(30), OFF_65(20), ON_65(10), OFF_65(0)] });
+    }
+    assert.ok(r.Align.kept(1).marks <= 400, "kept " + r.Align.kept(1).marks);
+  });
+});
+
+test("MIDI marks: a note no MIDI port took is still drawn (faint) and says so; junk in mk is ignored", () => {
+  withClock(100000, () => {
+    const r = graphRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    frame(r, { mk: [[200, 1, 65, 100, 2, 0], null, ["x"], [100]] });
+    assert.equal(r.Align.kept(1).marks, 1, "only the real record");
+    assert.equal(r.text(card, "sub")[5].textContent, "no MIDI port took it");
+    assert.equal(lineXs(drawn(r, canvas)).length, 1);
+  });
+});
+
+test("MIDI marks: the key says why there are none (older Pico, or USB), and the notes keys go faint", () => {
+  const r = graphRig();
+  const card = r.cards()[0];
+  frame(r);                                                 // a frame with no "mk"
+  const note = () => r.text(card, "key").find((e) => /key-mk-note/.test(e.className)).textContent;
+  assert.match(note(), /no marks yet/);
+  assert.ok(hasOff(r.text(card, "key").find((e) => /key-mk-on/.test(e.className))));
+  frame(r, { mk: [] });                                      // marks supported, nothing sent
+  assert.equal(note(), "");
+  assert.ok(!hasOff(r.text(card, "key").find((e) => /key-mk-off/.test(e.className))));
+  frame(r, { via: "midi" });                                 // a USB report
+  assert.match(note(), /only over the Wi-Fi link/);
+});
+
+test("MIDI marks: a new watch (another head) starts with none", () => {
+  withClock(100000, () => {
+    const r = graphRig();
+    frame(r, { mk: [ON_65(100)] });
+    assert.equal(r.Align.kept(1).marks, 1);
+    r.tabs()[1].click();
+    r.tabs()[0].click();
+    assert.equal(r.Align.kept(1).marks, 0);
+  });
 });

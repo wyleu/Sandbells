@@ -259,6 +259,10 @@ button.winbtn.sel { background: #5a4818; border-color: #fc3; }
 .graphkey .key-rb { border-color: #fff0c8; }
 .graphkey .key-pt { border-color: #5cc8ff; }
 .graphkey .key-ma { border-color: #ff8bd0; }
+.graphkey .key-mk-on, .graphkey .key-mk-off { font-size: 1.1rem; font-weight: 600; }
+.graphkey .key-mk-on { border-color: #b6ff3d; color: #dcff9e; }
+.graphkey .key-mk-off { border-color: #f2f2f2; color: #f2f2f2; }
+.graphkey .key-mk-note { border-color: #6b5a35; opacity: 0.8; }
 .graphkey .key.off { opacity: 0.5; }
 .graphkey .key:empty { display: none; }
 .card.off canvas.scope { opacity: 0.35; }
