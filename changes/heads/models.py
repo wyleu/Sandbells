@@ -125,3 +125,29 @@ class HeadReading(models.Model):
 
     def __str__(self):
         return "head %s %s %s" % (self.head.label, self.stage, self.taken_at)
+
+
+class HeadImage(models.Model):
+    """A picture kept against one head: the sandheads graph saved with the
+    "Save readings and graph" button (acceptance evidence), optionally tied to
+    the reading saved with it.  The PNG bytes live in the database, so the
+    database backup covers the pictures (the records JSON file does not)."""
+    head = models.ForeignKey(Head, on_delete=models.PROTECT, related_name="images")
+    reading = models.ForeignKey(HeadReading, on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name="images")
+    taken_at = models.DateTimeField("when", default=timezone.now, db_index=True)
+    channel = _channel(verbose_name="channel it was taken in")
+    caption = models.CharField(max_length=C.IMAGE_CAPTION_MAX_LEN, blank=True, default="")
+    png = models.BinaryField(editable=False)
+    size_bytes = models.PositiveIntegerField(default=0, editable=False)
+    entered_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-taken_at", "-id"]
+
+    def __str__(self):
+        return "head %s picture %s" % (self.head.label, self.taken_at)
+
+    def save(self, *args, **kwargs):
+        self.size_bytes = len(self.png or b"")
+        super().save(*args, **kwargs)

@@ -609,7 +609,9 @@ def farm_heads(request, index=None):
         via = align.pick_via(inst, serial_open, request.GET.get("via"))
         cfg = align.page_config(inst, via, {
             "cmdUrl": reverse("farm_heads_serial_cmd"), "pollUrl": reverse("farm_heads_serial"),
-            "logUrl": reverse("farm_heads_pt_log")})
+            "logUrl": reverse("farm_heads_pt_log")}, {
+            "channelUrl": reverse("heads:channel"), "captureUrl": reverse("heads:capture"),
+            "recordsUrl": reverse("heads:list")})
     return render(request, "bells/align.html", {
         "inst": inst,
         "index": i,

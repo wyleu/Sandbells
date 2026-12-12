@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Head, HeadReading
+from .models import Head, HeadImage, HeadReading
 
 
 class ReadingInline(admin.TabularInline):
@@ -21,3 +21,11 @@ class HeadReadingAdmin(admin.ModelAdmin):
                     "drive_pct", "laser_ma", "green_out", "strokes",
                     "pt_v_lit", "pt_v_dark", "result")
     list_filter = ("stage", "result", "head")
+
+
+@admin.register(HeadImage)
+class HeadImageAdmin(admin.ModelAdmin):
+    list_display = ("head", "taken_at", "channel", "caption", "size_bytes")
+    list_filter = ("head",)
+    exclude = ("png",)
+    readonly_fields = ("size_bytes",)

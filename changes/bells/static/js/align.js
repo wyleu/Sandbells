@@ -41,6 +41,12 @@
  * samples are, so the two line up; the marker is where the note was handed to
  * MIDI, and in the 2 s view the ms after the beam change is written beside it.
  * Marks are kept and frozen with the rest of the graph.
+ * Save readings and graph (needs CFG.heads, from Django): the card says which physical head
+ * the Head records put in this channel ("Head 7 (from records)"; "No head recorded in channel 1"
+ * with a link when none; a plain message when two claim it).  ONE big button posts what the card
+ * shows (drive %, laser mA, threshold; PT lit = lowest PT in the graph window, dark = highest)
+ * and a PNG of the graph with a title and its key to Django (/heads/capture/, with the CSRF
+ * token): a HeadReading and a HeadImage on that head.  Works the same over /ws or USB, running or stopped.
  * Bench override (sandswing "bench"): the big button "Ignore tower (bench)" /
  * "Listen to tower" under a rotating reflector, which always reads live and so
  * would refuse every adjustment.  While the Pico holds the lease it is in
@@ -105,6 +111,20 @@
   var ALL_ACK_MS = 5000;         // a refusal this soon after an all on / off press is about it
   var OFF_WORD = "OFF";
   var BIG_STEP_LABEL = "10 %";   // sandswing tune.LASER_BIG_STEP_PCT (align "drive10")
+
+  /* "Save readings and graph": the head recorded in this channel (Django, /heads/), one reading
+     and one picture of the graph saved against it.  Needs CFG.heads (channelUrl, captureUrl, recordsUrl). */
+  var CAP_RECHECK_MS = 15000;    // ask the records again which head is in the channel
+  var CAP_LABEL = "Save readings and graph";
+  var CAP_PNG = "image/png";
+  var CAP_CAPTION_MAX = 200;     // heads/constants.py IMAGE_CAPTION_MAX_LEN
+  var CAP_BG = "#17130c", CAP_TEXT = "#f1e3c2";
+  var CAP_FONT = "12px system-ui, sans-serif", CAP_FONT_BIG = "bold 15px system-ui, sans-serif";
+  var CAP_PAD = 8, CAP_HEAD_H = 46, CAP_ROW_H = 20, CAP_GAP = 18, CAP_SWATCH_W = 18, CAP_TRI = 6;
+  var CAP_PT_DP = 2, CAP_MA_DP = 1, CAP_DRIVE_DP = 1;   // as the page shows them
+  var CAP_NUMBER_WORDS = { 2: "Two", 3: "Three", 4: "Four" };
+  var KEY_COLOURS = { thr: "#ff9f43", rb: "#fff0c8", pt: "#5cc8ff", ma: "#ff8bd0",
+                      high: "#6fdc7f", low: "#b48cff" };    // the graph's line colours (css .graphkey)
 
   var CFG = { wsUrls: [], keepAliveMs: 2000, via: "ws" };
   var S = {
@@ -287,6 +307,10 @@
     key.appendChild(card.keyOff);
     key.appendChild(card.keyMk);
     left.appendChild(key);
+    if (CFG.heads) {                              // which head is here, and the Save readings and graph button
+      card.cap = makeCapture(card);
+      left.appendChild(card.cap.box);
+    }
     refreshGraphBar(card);
     card.hint = el("div", "hint", "");
     left.appendChild(card.hint);
@@ -385,6 +409,7 @@
     main.appendChild(card.root);
     S.shown = S.sel;
     refreshCard(card);
+    capLookup(card);                              // which head the records put in this channel
   }
 
   function refreshCard(card) {
@@ -410,6 +435,7 @@
     card.laserB.disabled = card.locked || !active;
     card.laserB.textContent = "Turn laser " + (dark ? "ON" : OFF_WORD);
     card.laserB.className = "laserbtn " + (dark ? "turn-on" : "turn-off");
+    refreshCapture(card);
     card.thrB.box.title = noThr ? "old heads have no threshold" : "";
     card.thrR.val.textContent = noThr ? "n/a" : (active ? pct(card.thr) : "—");
     card.thrR.sub.textContent = card.thr === null || noThr || !active ? "" : String(card.thr);
@@ -758,6 +784,7 @@
     refreshKey(card, b);
     card.thr = b.thr === undefined ? null : b.thr;
     card.drv = b.drv === undefined ? null : b.drv;
+    card.last = { ma: isNum(b.ma) ? b.ma : null, maOld: !!b.busy, pt: isNum(b.pt) ? b.pt : null };   // for Save readings and graph
     card.ma.val.textContent = b.ma === null || b.ma === undefined ? "—" : b.ma.toFixed(1) + " mA";
     // the current while the laser is on (average / drive duty): compare with the survey
     card.ma.sub.textContent = (b.ma_on === null || b.ma_on === undefined ? "" :
@@ -981,6 +1008,311 @@
     S.urlIx += 1;                              // the other address (home / tower) next time
     if (document.visibilityState === "hidden") return;
     setTimeout(connect, S.rd.closed());
+  }
+
+  /* ---- Save readings and graph -------------------------------------------- */
+
+  function round(v, dp) { return isNum(v) ? Number(v.toFixed(dp)) : null; }
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function stamp(d) {
+    return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " +
+      two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+  }
+  function headWords(heads) {
+    var w = [];
+    for (var i = 0; i < heads.length; i++) w.push("head " + heads[i].label);
+    return w.length < 2 ? w.join("") : w.slice(0, -1).join(", ") + " and " + w[w.length - 1];
+  }
+
+  function makeCapture(card) {
+    var box = el("div", "capture");
+    var cap = { box: box, state: "", heads: [], seq: 0, saving: false, maxImage: 0, stages: [] };
+    cap.who = el("div", "capwho", "");
+    cap.link = el("a", "caplink gone", "");
+    cap.row = el("div", "caprow");
+    cap.stage = el("select", "capstage");
+    cap.stage.title = "What kind of readings these are";
+    cap.caption = el("input", "capcaption");
+    cap.caption.type = "text";
+    cap.caption.maxLength = CAP_CAPTION_MAX;
+    cap.caption.placeholder = "Caption for the picture (optional)";
+    cap.btn = el("button", "savebtn", CAP_LABEL);
+    cap.btn.type = "button";
+    cap.btn.addEventListener("click", function () { savePress(card); });
+    cap.why = el("div", "capwhy", "");
+    cap.result = el("div", "capresult", "");
+    box.appendChild(cap.who);
+    box.appendChild(cap.link);
+    cap.row.appendChild(cap.stage);
+    cap.row.appendChild(cap.caption);
+    box.appendChild(cap.row);
+    box.appendChild(cap.btn);
+    box.appendChild(cap.why);
+    box.appendChild(cap.result);
+    return cap;
+  }
+
+  /* which head do the records say is in this channel? */
+  function capLookup(card) {
+    var cap = card.cap;
+    if (!cap || !CFG.heads || !CFG.heads.channelUrl) return;
+    var seq = ++cap.seq;
+    if (!cap.state) { cap.state = "loading"; refreshCapture(card); }
+    function fail(why) { if (seq === cap.seq) { cap.state = "error"; cap.error = why; refreshCapture(card); } }
+    try {
+      var x = new window.XMLHttpRequest();
+      x.open("GET", CFG.heads.channelUrl + "?ch=" + card.ch, true);
+      x.onload = function () {
+        if (seq !== cap.seq) return;                    // an older answer
+        var r = null;
+        try { r = JSON.parse(x.responseText); } catch (e) {}
+        if (x.status === 200 && r && r.heads && r.heads.length !== undefined) capGot(card, r);
+        else fail("the head records answered " + x.status);
+      };
+      x.onerror = function () { fail("no answer from the head records"); };
+      x.send(null);
+    } catch (e) { fail("the head records could not be asked"); }
+  }
+
+  function capGot(card, r) {
+    var cap = card.cap;
+    cap.heads = r.heads;
+    cap.state = r.heads.length === 0 ? "none" : r.heads.length === 1 ? "one" : "many";
+    cap.maxImage = isNum(r.max_image_bytes) ? r.max_image_bytes : 0;
+    if (r.records_url) CFG.heads.recordsUrl = r.records_url;
+    if (r.stages && r.stages.length && cap.stages.length !== r.stages.length) {
+      var keep = cap.stage.value;
+      cap.stage.innerHTML = "";
+      for (var i = 0; i < r.stages.length; i++) {
+        var o = el("option", "", r.stages[i][1]);
+        o.value = r.stages[i][0];
+        cap.stage.appendChild(o);
+      }
+      cap.stages = r.stages;
+      cap.stage.value = keep || r.stages[0][0];
+    }
+    refreshCapture(card);
+  }
+
+  function capSetLink(cap, href, text) {
+    cap.link.href = href || "";
+    cap.link.textContent = text || "";
+    cap.link.className = href ? "caplink" : "caplink gone";
+  }
+
+  function refreshCapture(card) {
+    var cap = card.cap;
+    if (!cap) return;
+    var ch = card.ch, why = "", who = "", n = cap.heads.length;
+    if (cap.state === "one") {
+      who = "Head " + cap.heads[0].label + " (from records)";
+      capSetLink(cap, cap.heads[0].url, "Open head " + cap.heads[0].label + "'s records");
+    } else if (cap.state === "none") {
+      who = "No head recorded in channel " + ch;
+      capSetLink(cap, CFG.heads.recordsUrl, "Head records: say which head is in channel " + ch);
+      why = "Not available: no head is recorded in channel " + ch + ".";
+    } else if (cap.state === "many") {
+      who = (CAP_NUMBER_WORDS[n] || String(n)) + " heads are recorded in channel " + ch + ": " + headWords(cap.heads);
+      capSetLink(cap, CFG.heads.recordsUrl, "Head records: leave one head in channel " + ch);
+      why = "Not available: only one head can be in a channel.";
+    } else if (cap.state === "error") {
+      who = "Could not ask the head records which head is in channel " + ch;
+      capSetLink(cap, CFG.heads.recordsUrl, "Head records");
+      why = "Not available: " + cap.error + ".";
+    } else {
+      who = "Looking up which head is in channel " + ch + "…";
+      capSetLink(cap, "", "");
+      why = "Not available yet.";
+    }
+    if (cap.state === "one") {
+      if (!isActive(ch)) why = "Not available: channel " + ch + " is not an active head, so there is nothing to save.";
+      else if (!card.last) why = "Not available yet: waiting for the first reading from this head.";
+    }
+    cap.who.textContent = who;
+    cap.why.textContent = cap.saving ? "" : why;
+    cap.btn.disabled = cap.saving || !!why;
+    cap.btn.textContent = cap.saving ? "Saving…" :
+      (cap.state === "one" ? CAP_LABEL + " to head " + cap.heads[0].label : CAP_LABEL);
+    cap.btn.className = "savebtn" + (cap.btn.disabled ? " idle" : "");
+  }
+
+  function capRecheck() {
+    var card = S.shown ? S.cards[S.shown] : null;
+    if (card && card.cap && !card.cap.saving) capLookup(card);
+  }
+
+  /* what the card shows now, and the graph's window: lit = the lowest PT in the window
+     (the mirror reflects: PT low), dark = the highest */
+  function snapshot(card) {
+    var now = Date.now();
+    var end = card.frozen ? card.frozenAt : now;
+    var t0 = end - S.graphMs, lo = null, hi = null, any = {};
+    for (var i = 0; i < card.hist.length; i++) {
+      var h = card.hist[i];
+      if (h.t < t0 || h.t > end) continue;
+      var keys = ["thr", "rb", "pt", "ma"];
+      for (var k = 0; k < keys.length; k++) if (h[keys[k]] !== null) any[keys[k]] = true;
+      if (h.pt !== null) {
+        if (lo === null || h.pt < lo) lo = h.pt;
+        if (hi === null || h.pt > hi) hi = h.pt;
+      }
+    }
+    var L = card.last || {};
+    var dark = !!S.off[card.ch];
+    return {
+      at: new Date(now), window_ms: S.graphMs, stopped: !!card.frozen, any: any,
+      drive_pct: dark || !isNum(card.drv) ? null : round(card.drv * 100 / 65535, CAP_DRIVE_DP),
+      laser_ma: round(L.ma, CAP_MA_DP), ma_old: !!L.maOld,
+      threshold: isNum(card.thr) && !inList(kindOf(card.ch), NO_THRESHOLD) ? card.thr : null,
+      pt_now: round(L.pt, CAP_PT_DP), pt_min: round(lo, CAP_PT_DP), pt_max: round(hi, CAP_PT_DP)
+    };
+  }
+
+  function legendItems(card, snap) {
+    var a = snap.any, out = [
+      { text: "Comparator high", colour: KEY_COLOURS.high, shape: "line" },
+      { text: "Comparator low", colour: KEY_COLOURS.low, shape: "line" }];
+    if (a.thr) out.push({ text: "Threshold wanted", colour: KEY_COLOURS.thr, shape: "line" });
+    if (a.rb) out.push({ text: "Threshold read back", colour: KEY_COLOURS.rb, shape: "line" });
+    if (a.pt) out.push({ text: "PT level", colour: KEY_COLOURS.pt, shape: "line" });
+    if (a.ma) out.push({ text: "Laser current (mA)", colour: KEY_COLOURS.ma, shape: "line" });
+    if (card.marks.length) {
+      out.push({ text: "MIDI note ON", colour: MARK_ON_COLOUR, shape: "on" });
+      out.push({ text: "MIDI note OFF", colour: MARK_OFF_COLOUR, shape: "off" });
+    }
+    return out;
+  }
+
+  function wide(g, text) { return g.measureText ? g.measureText(text).width : text.length * 7; }
+
+  /* the card's graph with a title above and its key below, as a PNG data URL ("" if the canvas will not) */
+  function makePicture(card, snap, head) {
+    var src = card.canvas;
+    if (!src || !src.width || !src.height) return "";
+    var c = document.createElement("canvas");
+    var g = c.getContext("2d");
+    var items = legendItems(card, snap), W = src.width;
+    c.width = W;
+    c.height = 1;
+    g.font = CAP_FONT;
+    var rows = [[]], x = CAP_PAD;                     // lay the key out in rows that fit
+    for (var i = 0; i < items.length; i++) {
+      var iw = CAP_SWATCH_W + 6 + wide(g, items[i].text) + CAP_GAP;
+      if (x + iw > W && rows[rows.length - 1].length) { rows.push([]); x = CAP_PAD; }
+      items[i].x = x;
+      rows[rows.length - 1].push(items[i]);
+      x += iw;
+    }
+    var legendT = CAP_HEAD_H + src.height + CAP_PAD;
+    c.width = W;
+    c.height = legendT + rows.length * CAP_ROW_H + CAP_PAD;
+    g.fillStyle = CAP_BG;
+    g.fillRect(0, 0, W, c.height);
+    g.fillStyle = CAP_TEXT;
+    g.textAlign = "left";
+    g.font = CAP_FONT_BIG;
+    g.fillText("Head " + head.label + " · channel " + card.ch + " · " + stamp(snap.at), CAP_PAD, CAP_PAD + 14, W - 2 * CAP_PAD);
+    g.font = CAP_FONT;
+    var bits = ["last " + snap.window_ms / 1000 + " s, graph " + (snap.stopped ? "stopped" : "running")];
+    if (snap.drive_pct !== null) bits.push("drive " + snap.drive_pct.toFixed(CAP_DRIVE_DP) + " %");
+    if (snap.laser_ma !== null) bits.push("laser " + snap.laser_ma.toFixed(CAP_MA_DP) + " mA");
+    if (snap.threshold !== null) bits.push("threshold " + snap.threshold);
+    if (snap.pt_now !== null) bits.push("PT now " + snap.pt_now.toFixed(CAP_PT_DP) + " V");
+    if (snap.pt_min !== null) bits.push("PT lowest " + snap.pt_min.toFixed(CAP_PT_DP) + " V, highest " + snap.pt_max.toFixed(CAP_PT_DP) + " V");
+    g.fillText(bits.join(" · "), CAP_PAD, CAP_PAD + 14 + CAP_ROW_H + 4, W - 2 * CAP_PAD);
+    g.drawImage(src, 0, CAP_HEAD_H);
+    for (var r = 0; r < rows.length; r++) {
+      var y = legendT + r * CAP_ROW_H + CAP_ROW_H / 2;
+      for (var j = 0; j < rows[r].length; j++) {
+        var it = rows[r][j], sx = it.x, mid = sx + CAP_SWATCH_W / 2;
+        g.fillStyle = it.colour;
+        g.strokeStyle = it.colour;
+        if (it.shape === "line") {
+          g.fillRect(sx, y - 2, CAP_SWATCH_W, 4);
+        } else {
+          var up = it.shape === "on";
+          g.beginPath();
+          g.moveTo(mid - CAP_TRI, up ? y + CAP_TRI : y - CAP_TRI);
+          g.lineTo(mid + CAP_TRI, up ? y + CAP_TRI : y - CAP_TRI);
+          g.lineTo(mid, up ? y - CAP_TRI : y + CAP_TRI);
+          g.closePath();
+          if (up) g.fill(); else g.stroke();
+        }
+        g.fillStyle = CAP_TEXT;
+        g.fillText(it.text, sx + CAP_SWATCH_W + 6, y + 4);
+      }
+    }
+    var url = c.toDataURL(CAP_PNG);
+    return typeof url === "string" && url.indexOf("data:" + CAP_PNG) === 0 ? url : "";
+  }
+
+  function savePress(card) {
+    var cap = card.cap;
+    if (!cap || cap.saving || cap.state !== "one" || !card.last) return;
+    var head = cap.heads[0];
+    try { drawCard(card, Date.now()); } catch (e) {}          // the picture is of what is on the screen now
+    var snap = snapshot(card), image = "", imageNote = "";
+    try { image = makePicture(card, snap, head); } catch (e) { image = ""; }
+    if (!image) imageNote = "this browser could not make the picture";
+    else if (cap.maxImage && image.length * 3 / 4 > cap.maxImage) {
+      image = "";
+      imageNote = "the picture was too big to keep";
+    }
+    var body = {
+      ch: card.ch, head: head.label, stage: cap.stage.value, caption: cap.caption.value,
+      drive_pct: snap.drive_pct, laser_ma: snap.laser_ma, ma_old: snap.ma_old, threshold: snap.threshold,
+      pt_now: snap.pt_now, pt_min: snap.pt_min, pt_max: snap.pt_max,
+      window_ms: snap.window_ms, stopped: snap.stopped, image: image
+    };
+    cap.saving = true;
+    cap.result.className = "capresult";
+    cap.result.innerHTML = "";
+    cap.result.appendChild(el("span", "", "Saving…"));
+    refreshCapture(card);
+    function done(status, r) { capDone(card, snap, imageNote, status, r); }
+    try {
+      var x = new window.XMLHttpRequest();
+      x.open("POST", CFG.heads.captureUrl, true);
+      x.setRequestHeader("Content-Type", "application/json");
+      x.setRequestHeader("X-CSRFToken", csrfToken());
+      x.onload = function () {
+        var r = null;
+        try { r = JSON.parse(x.responseText); } catch (e) {}
+        done(x.status, r);
+      };
+      x.onerror = function () { done(0, null); };
+      x.send(JSON.stringify(body));
+    } catch (e) { done(0, null); }
+  }
+
+  function capLinkTo(cap, href, text) {
+    var a = el("a", "caplink", text);
+    a.href = href;
+    cap.result.appendChild(a);
+  }
+
+  function capDone(card, snap, imageNote, status, r) {
+    var cap = card.cap;
+    cap.saving = false;
+    cap.result.innerHTML = "";
+    if (status === 200 && r && r.ok) {
+      cap.result.className = "capresult saved";
+      var text = "Saved to head " + r.head + " at " + stamp(new Date()) + ": the readings" +
+        (r.image_saved ? " and the graph picture." : ".");
+      var missed = r.image_problem || imageNote;
+      if (!r.image_saved && missed) text += " The graph picture was NOT saved: " + missed + ".";
+      cap.result.appendChild(el("span", "", text));
+      capLinkTo(cap, r.reading_url, "See the saved readings");
+      if (r.image_saved && r.image_url) capLinkTo(cap, r.image_url, "See the saved picture");
+    } else {
+      cap.result.className = "capresult refused";
+      var why = r && r.error ? r.error :
+        status === 403 ? "the page's security check failed: reload this page and try again" :
+        status ? "the head records answered " + status : "no answer from the head records";
+      cap.result.appendChild(el("span", "", "Nothing saved: " + why + "."));
+      if (status === 409) capLookup(card);                    // the records changed: look again
+    }
+    refreshCapture(card);
   }
 
   /* ---- what the graph keeps ---------------------------------------------- */
@@ -1378,6 +1710,7 @@
     makeLasersBar();
     makeBenchBar();
     setInterval(drawAll, DRAW_MS);
+    if (CFG.heads) setInterval(capRecheck, CAP_RECHECK_MS);
     window.addEventListener("hashchange", function () {
       var n = 0;
       try { n = parseHash(window.location.hash); } catch (e) {}
@@ -1394,6 +1727,7 @@
       } else {
         S.rd.reset();
         connect();
+        capRecheck();
       }
     });
     window.addEventListener("beforeunload", function () {

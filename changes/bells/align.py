@@ -67,9 +67,11 @@ def pick(instances, index=None):
     return None, None
 
 
-def page_config(inst, via=VIA_WS, serial_urls=None):
+def page_config(inst, via=VIA_WS, serial_urls=None, heads_urls=None):
     """The dict the page's JS reads (rendered with json_script).
-    serial_urls: {"cmdUrl", "pollUrl", "logUrl"} (the views' reverse())."""
+    serial_urls: {"cmdUrl", "pollUrl", "logUrl"} (the views' reverse()).
+    heads_urls: {"channelUrl", "captureUrl", "recordsUrl"}: the Head records pages the
+    "Save readings and graph" button talks to (always Django, whichever way the Pico is reached)."""
     from events import constants as EC
     cfg = {"id": inst.get("id", ""), "name": inst.get("name", ""),
            "wsUrls": ws_urls(inst), "keepAliveMs": KEEPALIVE_MS,
@@ -78,4 +80,6 @@ def page_config(inst, via=VIA_WS, serial_urls=None):
     if serial_urls:
         cfg["serial"] = dict(serial_urls, pollMs=EC.SERIAL_HEADS_POLL_MS,
                              liveMs=EC.SERIAL_HEADS_LIVE_MS)
+    if heads_urls:
+        cfg["heads"] = dict(heads_urls)
     return cfg

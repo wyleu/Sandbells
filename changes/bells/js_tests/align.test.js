@@ -13,11 +13,12 @@ const SCHEMA = "sand.panel/v1";
 class Ctx {                       // canvas 2d recorder
   constructor() { this.calls = []; }
 }
-for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "fillText", "closePath", "setLineDash"]) {
+for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "fillText", "closePath", "setLineDash", "drawImage"]) {
   Ctx.prototype[m] = function (...a) { this.calls.push([m, ...a]); };
 }
 Ctx.prototype.stroke = function () { this.calls.push(["stroke", this.strokeStyle]); };   // with the colour it was drawn in
 Ctx.prototype.fill = function () { this.calls.push(["fill", this.fillStyle]); };
+Ctx.prototype.measureText = function (t) { return { width: String(t).length * 6 }; };
 
 class El {
   constructor(tag) {
@@ -30,6 +31,7 @@ class El {
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
   click() { for (const f of this.handlers.click || []) f(); }
+  toDataURL(type) { return this.dataUrl !== undefined ? this.dataUrl : "data:" + type + ";base64,PNG-" + this.width + "x" + this.height; }
   getContext() { return this.ctx; }
   set innerHTML(v) { this.children = []; }
   find(pred, out = []) {
@@ -71,10 +73,11 @@ function rig(cfg, opts) {
   }
   const timers = [];
   const listeners = {};
+  const made = [];                // canvases the page made for itself (the saved picture)
   const document = {
     visibilityState: "visible", cookie: "a=1; csrftoken=tok%2Ben",
     getElementById: (id) => ids[id] || null,
-    createElement: (t) => new El(t),
+    createElement: (t) => { const e = new El(t); if (t === "canvas") made.push(e); return e; },
     addEventListener: (ev, fn) => { listeners[ev] = fn; },
   };
   const sandbox = {
@@ -91,7 +94,7 @@ function rig(cfg, opts) {
                               windowMs: 2000, activeKinds: ["head_new", "head_old"] }, cfg || {}));
   const kinds = ["head_new", "head_old", "empty", "trigger", "fault", "loopback", "unknown", "empty"];
   const msg = (type, body) => ({ schema: SCHEMA, type, src: "sandswing", seq: 1, body });
-  return { ids, sockets, timers, xhrs, document, listeners, Align, kinds, msg, store, location, winListeners,
+  return { ids, sockets, timers, xhrs, made, document, listeners, Align, kinds, msg, store, location, winListeners,
            cards: () => ids["align-main"].find((e) => e.tag === "section"),
            tabs: () => ids["align-heads"].children,
            sel: () => ids["align-heads"].children.filter((t) => / sel\b/.test(t.className)).map((t) => t.attrs["data-ch"]),
@@ -1244,4 +1247,273 @@ test("MIDI marks: a new watch (another head) starts with none", () => {
     r.tabs()[0].click();
     assert.equal(r.Align.kept(1).marks, 0);
   });
+});
+
+
+// ---- Save readings and graph: which head is in this channel, and one button to keep what the card shows ----
+
+const HEADS = { channelUrl: "/heads/channel/", captureUrl: "/heads/capture/", recordsUrl: "/heads/" };
+const STAGES = [["accept", "Acceptance test"], ["bench", "On the bench (building)"], ["tower", "In the tower"], ["check", "Re-check"]];
+const H7 = { label: "7", url: "/heads/head/7/" };
+const lookupReply = (heads, extra) => Object.assign({ ch: 1, heads, records_url: "/heads/", stages: STAGES, max_image_bytes: 1048576 }, extra || {});
+const lookups = (r) => r.xhrs.filter((x) => x.method === "GET" && x.url.indexOf(HEADS.channelUrl) === 0);
+const saves = (r) => r.xhrs.filter((x) => x.method === "POST" && x.url === HEADS.captureUrl);
+const capBox = (card) => card.find((e) => /\bcapture\b/.test(e.className))[0];
+const capText = (card, cls) => card.find((e) => e.className.split(" ")[0] === cls)[0];
+const saveBtn = (card) => card.find((e) => e.tag === "button" && /\bsavebtn\b/.test(e.className))[0];
+const links = (card, cls) => card.find((e) => e.tag === "a" && /\bcaplink\b/.test(e.className) && !/\bgone\b/.test(e.className));
+const SAVED = { ok: true, head: "7", reading_id: 5, reading_url: "/heads/head/7/#reading-5", head_url: "/heads/head/7/",
+                image_saved: true, image_url: "/heads/image/9/", image_problem: "" };
+
+function capRig(heads, cfg, extra) {
+  const r = graphRig(Object.assign({ heads: HEADS }, cfg || {}));
+  const card = r.cards()[0];
+  const x = lookups(r)[0];
+  if (heads !== null) x.reply(200, lookupReply(heads, extra));
+  return { r, card, x };
+}
+
+test("save: no head records in the page's config, no panel and no questions asked", () => {
+  const r = graphRig();
+  assert.equal(capBox(r.cards()[0]), undefined);
+  assert.equal(r.xhrs.length, 0);
+});
+
+test("save: the card asks which head is in channel 1 and says so while it waits", () => {
+  const { r, card, x } = capRig(null);
+  assert.equal(x.url, "/heads/channel/?ch=1");
+  assert.equal(capText(card, "capwho").textContent, "Looking up which head is in channel 1…");
+  assert.equal(saveBtn(card).disabled, true);
+  assert.equal(capText(card, "capwhy").textContent, "Not available yet.");
+});
+
+test("save: one head recorded: 'Head 7 (from records)', a big button naming it, enabled once a reading is in", () => {
+  const { r, card } = capRig([H7]);
+  assert.equal(capText(card, "capwho").textContent, "Head 7 (from records)");
+  assert.equal(saveBtn(card).textContent, "Save readings and graph to head 7");
+  assert.equal(saveBtn(card).disabled, true);
+  assert.match(capText(card, "capwhy").textContent, /waiting for the first reading/);
+  assert.deepEqual(links(card).map((a) => [a.href, a.textContent]), [["/heads/head/7/", "Open head 7's records"]]);
+  frame(r);
+  assert.equal(saveBtn(card).disabled, false);
+  assert.equal(capText(card, "capwhy").textContent, "");
+  assert.equal(capText(card, "capstage").children.length, 4);              // the kinds of reading, from Django
+  assert.equal(capText(card, "capstage").value, "accept");
+});
+
+test("save: no head in the channel: plain words, a link to the Head records, a disabled button that says why", () => {
+  const { r, card } = capRig([]);
+  frame(r);
+  assert.equal(capText(card, "capwho").textContent, "No head recorded in channel 1");
+  assert.deepEqual(links(card).map((a) => a.href), ["/heads/"]);
+  assert.equal(saveBtn(card).textContent, "Save readings and graph");
+  assert.equal(saveBtn(card).disabled, true);
+  assert.equal(capText(card, "capwhy").textContent, "Not available: no head is recorded in channel 1.");
+  saveBtn(card).click();
+  assert.equal(saves(r).length, 0);
+});
+
+test("save: two heads claim the channel: it says so plainly and will not save", () => {
+  const { r, card } = capRig([{ label: "3", url: "/heads/head/3/" }, H7]);
+  frame(r);
+  assert.equal(capText(card, "capwho").textContent, "Two heads are recorded in channel 1: head 3 and head 7");
+  assert.equal(saveBtn(card).disabled, true);
+  assert.match(capText(card, "capwhy").textContent, /only one head can be in a channel/);
+  assert.deepEqual(links(card).map((a) => a.href), ["/heads/"]);
+});
+
+test("save: the records cannot be reached: says so, button off", () => {
+  const { r, card, x } = capRig(null);
+  frame(r);
+  x.reply(500, {});
+  assert.match(capText(card, "capwho").textContent, /Could not ask the head records which head is in channel 1/);
+  assert.match(capText(card, "capwhy").textContent, /the head records answered 500/);
+  assert.equal(saveBtn(card).disabled, true);
+});
+
+test("save: a channel that is not an active head has nothing to save", () => {
+  const { r, card } = capRig([H7]);
+  frame(r);
+  r.tabs()[2].click();                                          // channel 3: empty
+  const c3 = r.cards()[0];
+  lookups(r).pop().reply(200, lookupReply([{ label: "4", url: "/heads/head/4/" }], { ch: 3 }));
+  assert.match(capText(c3, "capwhy").textContent, /channel 3 is not an active head/);
+  assert.equal(saveBtn(c3).disabled, true);
+});
+
+test("save: the records are asked again from time to time, and a changed answer shows", () => {
+  const { r, card } = capRig([H7]);
+  frame(r);
+  r.timers.filter((t) => t.kind === "i" && t.ms === 15000).forEach((t) => t.fn());
+  assert.equal(lookups(r).length, 2);
+  lookups(r)[1].reply(200, lookupReply([{ label: "9", url: "/heads/head/9/" }]));
+  assert.equal(capText(card, "capwho").textContent, "Head 9 (from records)");
+});
+
+test("save: one push sends what the card shows, with the PT lit = lowest and dark = highest in the window, and a picture", () => {
+  withClock(500000, (clk) => {
+    const { r, card } = capRig([H7]);
+    frame(r, { pt: 2.11, ma: 7.6, drv: 19661, thr: 32768 });
+    clk.adv(300);
+    frame(r, { pt: 0.31, ma: 7.6, drv: 19661, thr: 32768 });
+    clk.adv(300);
+    frame(r, { pt: 1.7, ma: 7.6, drv: 19661, thr: 32768 });
+    capText(card, "capcaption").value = "after the new PWM";
+    capText(card, "capstage").value = "bench";
+    saveBtn(card).click();
+    assert.equal(saves(r).length, 1);
+    const p = saves(r)[0];
+    assert.equal(p.headers["X-CSRFToken"], "tok+en");
+    assert.equal(p.headers["Content-Type"], "application/json");
+    const b = p.body;
+    assert.match(b.image, /^data:image\/png;base64,PNG-\d+x\d+$/);
+    delete b.image;
+    assert.deepEqual(b, { ch: 1, head: "7", stage: "bench", caption: "after the new PWM", drive_pct: 30,
+                          laser_ma: 7.6, ma_old: false, threshold: 32768, pt_now: 1.7, pt_min: 0.31,
+                          pt_max: 2.11, window_ms: 10000, stopped: false });
+    assert.equal(saveBtn(card).disabled, true);                 // not twice by accident while it is away
+    assert.equal(saveBtn(card).textContent, "Saving…");
+    p.reply(200, SAVED);
+    assert.match(capText(card, "capresult").className, /saved/);
+    const spans = capText(card, "capresult").children;
+    assert.match(spans[0].textContent, /^Saved to head 7 at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: the readings and the graph picture\.$/);
+    assert.deepEqual(links(card).filter((a) => /^See/.test(a.textContent)).map((a) => [a.textContent, a.href]),
+      [["See the saved readings", "/heads/head/7/#reading-5"], ["See the saved picture", "/heads/image/9/"]]);
+    assert.equal(saveBtn(card).disabled, false);                // ready for another
+  });
+});
+
+test("save: only what is in the window counts, and a stopped graph is saved as it stands", () => {
+  withClock(500000, (clk) => {
+    const { r, card } = capRig([H7]);
+    frame(r, { pt: 0.2 });                                      // long ago
+    clk.adv(5000);
+    frame(r, { pt: 1.9 });
+    frame(r, { pt: 1.2 });
+    r.buttons(card, "2 s")[0].click();                          // the last 2 s only
+    saveBtn(card).click();
+    let b = saves(r)[0].body;
+    assert.equal(b.window_ms, 2000);
+    assert.equal(b.pt_min, 1.2);
+    assert.equal(b.pt_max, 1.9);
+    saves(r)[0].reply(200, SAVED);
+    r.buttons(card, "Stop")[0].click();
+    clk.adv(1000);
+    frame(r, { pt: 0.05, ma: 9.9 });                            // the readouts move on, the stopped graph does not
+    saveBtn(card).click();
+    b = saves(r)[1].body;
+    assert.equal(b.stopped, true);
+    assert.equal(b.pt_now, 0.05);
+    assert.equal(b.pt_min, 1.2);
+    assert.equal(b.laser_ma, 9.9);
+  });
+});
+
+test("save: a head with no PT wire sends no lit / dark; a laser mA from before strokes is flagged", () => {
+  const { r, card } = capRig([H7]);
+  frame(r, { pt: null, busy: true });
+  saveBtn(card).click();
+  const b = saves(r)[0].body;
+  assert.equal(b.pt_min, null);
+  assert.equal(b.pt_max, null);
+  assert.equal(b.pt_now, null);
+  assert.equal(b.ma_old, true);
+});
+
+test("save: the picture is the graph with a title and its key", () => {
+  withClock(500000, (clk) => {
+    const { r, card } = capRig([H7]);
+    frame(r, { thr: 32768, rb: 32768, pt: 1.7, ma: 7.6, mk: [ON_65(100), OFF_65(50)] });
+    const n = r.made.length;                                   // the card's own canvas is in there already
+    saveBtn(card).click();
+    assert.equal(r.made.length, n + 1);
+    const pic = r.made[n], t = texts(pic.ctx);
+    const scope = card.find((e) => e.tag === "canvas")[0];
+    assert.ok(pic.ctx.calls.some((c) => c[0] === "drawImage" && c[1] === scope), "the card's own graph is in it");
+    assert.ok(pic.height > scope.height, "room for the title and the key");
+    assert.equal(pic.width, scope.width);
+    assert.match(t[0], /^Head 7 · channel 1 · \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+    assert.match(t[1], /^last 10 s, graph running · drive 100\.0 % · laser 7\.6 mA · threshold 32768 · PT now 1\.70 V · PT lowest 1\.70 V, highest 1\.70 V$/);
+    for (const w of ["Comparator high", "Comparator low", "Threshold wanted", "Threshold read back", "PT level",
+                     "Laser current (mA)", "MIDI note ON", "MIDI note OFF"]) assert.ok(t.includes(w), w);
+    assert.ok(saves(r)[0].body.image.length > 10);
+  });
+});
+
+test("save: the key lists only what the graph has", () => {
+  const { r, card } = capRig([H7]);
+  frame(r, { thr: null, rb: null, pt: null, ma: null });
+  const n = r.made.length;
+  saveBtn(card).click();
+  const t = texts(r.made[n].ctx);
+  assert.ok(t.includes("Comparator high"));
+  for (const w of ["Threshold wanted", "PT level", "Laser current (mA)", "MIDI note ON"]) assert.ok(!t.includes(w), w);
+});
+
+test("save: a picture that cannot be made, or is too big, is left out and the reading still goes", () => {
+  const { r, card } = capRig([H7]);
+  frame(r);
+  const orig = r.document.createElement;
+  r.document.createElement = (t) => { const e = orig(t); e.dataUrl = "data:,"; return e; };       // a canvas that will not make a PNG
+  saveBtn(card).click();
+  assert.equal(saves(r)[0].body.image, "");
+  saves(r)[0].reply(200, Object.assign({}, SAVED, { image_saved: false, image_url: "" }));
+  assert.match(capText(card, "capresult").children[0].textContent, /The graph picture was NOT saved: this browser could not make the picture\./);
+  assert.deepEqual(links(card).filter((a) => /^See/.test(a.textContent)).map((a) => a.textContent), ["See the saved readings"]);
+  // too big for the limit the server gave
+  const big = capRig([H7], undefined, { max_image_bytes: 4 });
+  frame(big.r);
+  saveBtn(big.card).click();
+  assert.equal(saves(big.r)[0].body.image, "");
+  saves(big.r)[0].reply(200, Object.assign({}, SAVED, { image_saved: false, image_url: "" }));
+  assert.match(capText(big.card, "capresult").children[0].textContent, /NOT saved: the picture was too big to keep/);
+});
+
+test("save: the server's reason for dropping the picture is shown", () => {
+  const { r, card } = capRig([H7]);
+  frame(r);
+  saveBtn(card).click();
+  saves(r)[0].reply(200, Object.assign({}, SAVED, { image_saved: false, image_url: "", image_problem: "the picture is too big (2048 KB; the limit is 1024 KB)" }));
+  assert.match(capText(card, "capresult").children[0].textContent, /NOT saved: the picture is too big \(2048 KB/);
+});
+
+test("save: refusals say nothing was saved; a changed record makes the card look again", () => {
+  const { r, card } = capRig([H7]);
+  frame(r);
+  saveBtn(card).click();
+  saves(r)[0].reply(409, { ok: false, error: "The records now say head 3 is in channel 1, not head 7: nothing saved. Reload this page." });
+  assert.match(capText(card, "capresult").className, /refused/);
+  assert.equal(capText(card, "capresult").children[0].textContent,
+    "Nothing saved: The records now say head 3 is in channel 1, not head 7: nothing saved. Reload this page..");
+  assert.equal(lookups(r).length, 2, "asked the records again");
+  assert.equal(saveBtn(card).disabled, false);
+  saveBtn(card).click();
+  saves(r)[1].reply(403, null);
+  assert.match(capText(card, "capresult").children[0].textContent, /security check failed: reload this page/);
+  saveBtn(card).click();
+  saves(r)[2].onerror();
+  assert.match(capText(card, "capresult").children[0].textContent, /no answer from the head records/);
+  assert.equal(saveBtn(card).disabled, false);
+});
+
+test("save: over USB the readings and picture still go to Django, not to the Pico", () => {
+  const r = rig(Object.assign({ heads: HEADS }, SERIAL));
+  serialUp(r);
+  const card = r.cards()[0];
+  lookups(r)[0].reply(200, lookupReply([H7]));
+  const usbFrame = r.msg("align", { ch: 1, n: 3, dt: 500, gap: 500, bits: "a0", ma: 4.9, rb: 32768, thr: 32768,
+                                    drv: 65535, pt: 1.18, pt_span: 0.05, tower: "inactive", busy: false, via: "midi" });
+  r.timers.filter((t) => t.ms === 400)[0].fn();
+  const polls = r.xhrs.filter((x) => x.method === "GET" && x.url.indexOf("/farm/heads/serial/") === 0);
+  polls[polls.length - 1].reply(200, { running: true, connected: true, n: 0, items: [],
+    heartbeat: { schema: SCHEMA, type: "heartbeat", body: { tower: "inactive", chan: HB_CHAN } },
+    midi: { running: true, connected: true, n: 1, items: [usbFrame], age_ms: 50 } });
+  const before = posts(r).length;
+  saveBtn(card).click();
+  const p = saves(r)[0];
+  assert.equal(p.url, "/heads/capture/");
+  assert.equal(p.headers["X-CSRFToken"], "tok+en");
+  assert.equal(posts(r).length, before + 1);
+  assert.equal(p.body.laser_ma, 4.9);
+  assert.equal(p.body.pt_now, 1.18);
 });

@@ -12,6 +12,20 @@
   LED went out, strokes page showed strokes), PT level with the mirror
   reflecting and with it away (channel 1 only: Orange/White, GP27), threshold
   saved, pass / fail, note.
+- **Save readings and graph** (big green button on the sandheads card): the
+  card says which head the records put in that channel ("Head 7 (from
+  records)": the head's "fitted now in channel"; none, or two, is said plainly
+  and the button is off). One push saves a reading (channel, drive %, laser mA
+  and threshold as shown; PT lit = the lowest PT in the graph window, PT dark
+  = the highest; the note says window length and where the numbers came from)
+  and a PNG of the card's graph with a title and its key, as a **graph
+  picture** on that head (model HeadImage, migration heads/0002_headimage).
+  Many pictures per head; the head's page lists them newest first (press one
+  for full size and its reading). Works the same over Wi-Fi or USB: the save
+  goes from the browser to Django. A picture is about 40-60 KB and lives in
+  the database, so the whole-database backup carries it; the head records
+  JSON file does **not** (use "Download the last backup" to take pictures off
+  the machine). Largest picture kept: IMAGE_MAX_BYTES (1 MB).
 - Nothing here talks to the Pico. ChannelMap (which bell a channel senses)
   is unchanged. A head with readings cannot be deleted by accident (PROTECT).
 - Own app (`heads`, migration `heads/0001_initial`), so it does not clash

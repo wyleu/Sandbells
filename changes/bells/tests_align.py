@@ -55,6 +55,11 @@ class AlignHelperTests(SimpleTestCase):
         self.assertEqual(EC.HEADS_WHY[24], "laser test head: no PT side")
 
 
+    def test_page_config_names_the_head_records_pages_only_when_given(self):
+        self.assertNotIn("heads", align.page_config(FARM[1]))
+        urls = {"channelUrl": "/heads/channel/", "captureUrl": "/heads/capture/", "recordsUrl": "/heads/"}
+        self.assertEqual(align.page_config(FARM[1], align.VIA_WS, None, urls)["heads"], urls)
+
     def test_page_config_carries_every_address(self):
         cfg = align.page_config(FARM[1])
         self.assertEqual(cfg["wsUrls"], [HOME, TOWER])
@@ -74,6 +79,16 @@ class AlignPageTests(TestCase):
         self.assertContains(r, "Align.start(")
         self.assertContains(r, "sandswing")
         self.assertEqual(r.context["inst"]["id"], "sandswing")
+
+    def test_the_page_is_told_where_the_save_button_posts(self, _):
+        # over Wi-Fi or USB the readings and the picture go to Django, never to the Pico
+        for query in ("?via=ws", "?via=serial"):
+            r = self.client.get(reverse("farm_heads") + query)
+            heads = r.context["cfg"]["heads"]
+            self.assertEqual(heads, {"channelUrl": reverse("heads:channel"),
+                                     "captureUrl": reverse("heads:capture"),
+                                     "recordsUrl": reverse("heads:list")})
+            self.assertContains(r, "/heads/capture/")
 
     def test_both_addresses_reach_the_page(self, _):
         body = self.client.get(reverse("farm_heads")).content.decode()

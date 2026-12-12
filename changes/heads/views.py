@@ -3,22 +3,27 @@
 /heads/                     every head, "Add a head", and the Backup panel
 /heads/head/<number>/       one head: its details and readings
 /heads/head/<number>/readings/add/   "Add today's readings"
+/heads/channel/?ch=N       which head is recorded in channel N (the sandheads card asks)
+/heads/capture/            POST: the sandheads "Save readings and graph" button
+/heads/image/<id>/         one saved graph picture, with its reading
 """
 
 import functools
+import json
 
 from django.contrib import messages
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import cache_control
+from django.views.decorators.http import require_GET, require_POST
 
 from events.localtime import display_tz
 
-from . import backup, records
+from . import backup, capture, records
 from . import constants as C
 from .forms import HeadForm, ReadingForm, RecordsFileForm
-from .models import Head, label_sort_key
+from .models import Head, HeadImage, label_sort_key
 
 
 def uk_time(view):
@@ -53,8 +58,11 @@ def head_add(request):
 @uk_time
 def head_page(request, label):
     head = get_object_or_404(Head, label=label)
+    images = list(head.images.defer("png")[:C.IMAGES_SHOWN + 1])
     return render(request, "heads/head.html", {
-        "head": head, "readings": head.readings.all()[:C.READINGS_SHOWN]})
+        "head": head, "readings": head.readings.all()[:C.READINGS_SHOWN],
+        "images": images[:C.IMAGES_SHOWN], "more_images": len(images) > C.IMAGES_SHOWN,
+        "images_shown": C.IMAGES_SHOWN})
 
 
 @uk_time
@@ -139,3 +147,43 @@ def records_add(request):
             text += " Not on this Sandbells, left out: %s." % ", ".join(rep["left_out"])
         messages.success(request, text)
     return redirect("heads:list")
+
+
+@require_GET
+def channel_lookup(request):
+    """Which head the records say is in channel ?ch=N (the sandheads card)."""
+    try:
+        ch = int(request.GET.get("ch", ""))
+    except ValueError:
+        ch = 0
+    if not C.CHANNEL_MIN <= ch <= C.CHANNEL_MAX:
+        return JsonResponse({"ok": False, "error": "no such channel"}, status=400)
+    return JsonResponse(capture.lookup(ch))
+
+
+@require_POST
+def capture_save(request):
+    """The sandheads page's "Save readings and graph" button: JSON in, JSON out.
+    Django's CSRF check applies (the page sends X-CSRFToken)."""
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return JsonResponse({"ok": False, "error": "not a readings message"}, status=400)
+    try:
+        out = capture.save(data)
+    except capture.CaptureError as e:
+        return JsonResponse({"ok": False, "error": str(e)}, status=e.status)
+    return JsonResponse(out)
+
+
+@uk_time
+def image_page(request, pk):
+    image = get_object_or_404(HeadImage.objects.defer("png").select_related("head", "reading"), pk=pk)
+    return render(request, "heads/image.html", {"image": image, "head": image.head,
+                                                "reading": image.reading})
+
+
+@cache_control(private=True, max_age=C.IMAGE_CACHE_SECONDS)
+def image_png(request, pk):
+    image = get_object_or_404(HeadImage, pk=pk)
+    return HttpResponse(bytes(image.png), content_type=C.IMAGE_MIME)

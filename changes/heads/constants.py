@@ -37,3 +37,18 @@ COPY_CHUNK_BYTES = 1024 * 1024
 # --- head records file (export / add from a file) ----------------------------
 RECORDS_SCHEMA = "sandbells.head_records/v1"
 RECORDS_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+
+# --- sandheads "Save readings and graph" (capture.py) ------------------------
+IMAGE_MAX_BYTES = 1024 * 1024               # largest graph PNG kept (a 900 px graph is about 50 KB)
+IMAGE_CAPTION_MAX_LEN = 200
+IMAGE_MIME = "image/png"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+DATA_URL_PREFIX = "data:image/png;base64,"
+IMAGES_SHOWN = 24                           # newest pictures on a head's page
+IMAGE_CACHE_SECONDS = 24 * 60 * 60          # a saved picture never changes
+THRESHOLD_MAX = 65535                       # the comparator threshold is a 16-bit duty
+WINDOW_MS_MAX = 10 * 60 * 1000              # longest graph window the page offers is 1 minute
+PT_SWING_MIN_V = 0.3                        # PT moved less than this in the window: no mirror pass in it
+PT_DECIMALS = 2
+MA_DECIMALS = 1
+DRIVE_DECIMALS = 1

@@ -1,0 +1,18 @@
+{% extends "heads/base.html" %}
+{% block body %}
+<p><a class="bigbtn plain" href="{% url 'heads:head' head.label %}">← Head {{ head.label }}</a></p>
+<h1>Head {{ head.label }}: graph picture</h1>
+<div class="card">
+  <p>Saved {{ image.taken_at|date:"j M Y H:i" }} (UK){% if image.channel %}, channel {{ image.channel }}{% endif %}.</p>
+  {% if image.caption %}<p>{{ image.caption }}</p>{% endif %}
+  {% if reading %}
+  <p>Readings saved with it: drive {{ reading.drive_pct|default_if_none:"—" }} %,
+     laser {{ reading.laser_ma|default_if_none:"—" }} mA,
+     PT lit {{ reading.pt_v_lit|default_if_none:"—" }} V, PT dark {{ reading.pt_v_dark|default_if_none:"—" }} V,
+     threshold {{ reading.threshold|default_if_none:"—" }}.
+     <a href="{% url 'heads:head' head.label %}#reading-{{ reading.id }}">See them in the list</a></p>
+  {% endif %}
+  <a href="{% url 'heads:image_png' image.id %}"><img class="fullpic" src="{% url 'heads:image_png' image.id %}"
+     alt="Graph of head {{ head.label }}, {{ image.taken_at|date:'j M Y H:i' }}"></a>
+</div>
+{% endblock %}

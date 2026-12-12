@@ -306,3 +306,21 @@ button.nudge:disabled { opacity: 0.4; cursor: default; }
 .hint:empty { display: none; }
 /* a laser test head (laser side only): no trace, threshold or PT readings */
 .card.lasertest .ptside { display: none; }
+
+/* Save readings and graph: which head is in this channel, and one big button */
+.capture { margin-top: 0.7rem; padding: 0.6rem 0.8rem; border: 2px solid #6b5a35; border-radius: 0.7rem; background: #1d1810; }
+.capwho { font-size: 1.4rem; font-weight: 600; color: #fff3cf; }
+a.caplink { display: inline-block; margin: 0.2rem 1rem 0.2rem 0; font-size: 1rem; }
+a.caplink.gone { display: none; }
+.caprow { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; margin: 0.4rem 0; }
+.capstage, .capcaption { font: inherit; font-size: 1rem; padding: 0.4rem 0.5rem; color: #f1e3c2; background: #2c2519; border: 1px solid #6b5a35; border-radius: 0.4rem; }
+.capcaption { flex: 1 1 14rem; min-width: 0; }
+button.savebtn { display: block; width: 100%; font: inherit; font-size: 1.4rem; font-weight: 600; padding: 0.9rem 1rem; border-radius: 0.7rem; cursor: pointer; color: #10260f; background: #8fe39a; border: 3px solid #2f6b3d; }
+button.savebtn:active { border-color: #fff3cf; }
+button.savebtn.idle, button.savebtn:disabled { color: #b9a97f; background: #2c2519; border: 3px dashed #6b5a35; cursor: default; }
+.capwhy { margin-top: 0.4rem; font-size: 1rem; color: #ffd978; }
+.capwhy:empty, .capresult:empty { display: none; }
+.capresult { margin-top: 0.5rem; font-size: 1.1rem; }
+.capresult.saved { color: #9be39b; }
+.capresult.refused { color: #ffd978; font-weight: 600; }
+.capresult a.caplink { font-size: 1.15rem; margin-left: 0.8rem; }

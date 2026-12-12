@@ -21,7 +21,7 @@
       <th class="num">Drive %</th><th class="num">Laser mA</th><th>Green LED out</th><th>Strokes</th>
       <th class="num">PT lit V</th><th class="num">PT dark V</th><th class="num">Thr</th><th>Result</th><th>Note</th></tr>
   {% for r in readings %}
-  <tr><td>{{ r.taken_at|date:"j M Y H:i" }}</td><td>{{ r.get_stage_display }}</td>
+  <tr id="reading-{{ r.id }}"><td>{{ r.taken_at|date:"j M Y H:i" }}</td><td>{{ r.get_stage_display }}</td>
       <td class="num">{{ r.channel|default_if_none:"" }}</td><td>{{ r.get_boot_display }}</td>
       <td class="num">{{ r.boot_ma|default_if_none:"" }}</td><td class="num">{{ r.drive_pct|default_if_none:"" }}</td>
       <td class="num">{{ r.laser_ma|default_if_none:"" }}</td><td>{{ r.get_green_out_display }}</td>
@@ -31,4 +31,21 @@
   {% endfor %}
 </table>
 {% else %}<p class="muted">No readings yet.</p>{% endif %}
+
+<h2>Graph pictures</h2>
+<p class="muted">Saved with the big green button on the sandheads page. Press a picture to see it full size.</p>
+{% if images %}
+<div class="thumbs">
+  {% for img in images %}
+  <figure class="thumb">
+    <a href="{% url 'heads:image' img.id %}"><img src="{% url 'heads:image_png' img.id %}" loading="lazy"
+       alt="Graph of head {{ head.label }}, {{ img.taken_at|date:'j M Y H:i' }}"></a>
+    <figcaption>{{ img.taken_at|date:"j M Y H:i" }}{% if img.channel %}, channel {{ img.channel }}{% endif %}
+      {% if img.caption %}<br>{{ img.caption }}{% endif %}
+      {% if img.reading_id %}<br><a href="#reading-{{ img.reading_id }}">its readings</a>{% endif %}</figcaption>
+  </figure>
+  {% endfor %}
+</div>
+{% if more_images %}<p class="muted">Only the newest {{ images_shown }} pictures are shown here.</p>{% endif %}
+{% else %}<p class="muted">No graph pictures yet.</p>{% endif %}
 {% endblock %}

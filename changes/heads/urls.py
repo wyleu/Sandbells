@@ -14,4 +14,8 @@ urlpatterns = [
     path("head/<str:label>/", views.head_page, name="head"),
     path("head/<str:label>/change/", views.head_change, name="change"),
     path("head/<str:label>/readings/add/", views.reading_add, name="reading_add"),
+    path("channel/", views.channel_lookup, name="channel"),
+    path("capture/", views.capture_save, name="capture"),
+    path("image/<int:pk>/", views.image_page, name="image"),
+    path("image/<int:pk>/picture.png", views.image_png, name="image_png"),
 ]
