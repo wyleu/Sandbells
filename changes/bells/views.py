@@ -634,7 +634,7 @@ def farm_heads_serial(request):
     except ValueError:
         return JsonResponse({"error": "bad after"}, status=400)
     out = serialheads.heads(after)
-    out["midi"] = serialheads.heads(midi_after, path=midi_heads_path())
+    out["midi"] = serialheads.heads(midi_after, path=midi_heads_path(), aged=True)
     hb = None
     try:
         latest = serialingest.latest()

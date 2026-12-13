@@ -60,6 +60,17 @@ class AlignHelperTests(SimpleTestCase):
         urls = {"channelUrl": "/heads/channel/", "captureUrl": "/heads/capture/", "recordsUrl": "/heads/"}
         self.assertEqual(align.page_config(FARM[1], align.VIA_WS, None, urls)["heads"], urls)
 
+    def test_page_config_names_every_bell_note_with_its_colour_for_the_graphs_marks(self):
+        from . import bell_map
+        notes = align.page_config(FARM[1])["notes"]
+        self.assertEqual(sorted(int(k) for k in notes), sorted(bell_map.MIDI_NOTES))
+        self.assertEqual(notes["65"]["name"], "F4")
+        self.assertEqual((notes["65"]["bell"], notes["53"]["bell"], notes["53"]["name"]), (1, 8, "F3"))
+        colours = bell_map.colours()[0]
+        for n in notes.values():
+            self.assertEqual(n["colour"], colours[n["bell"]])        # the front page's colours, none of our own
+            self.assertRegex(n["colour"], r"^#[0-9a-f]{6}$")
+
     def test_page_config_carries_every_address(self):
         cfg = align.page_config(FARM[1])
         self.assertEqual(cfg["wsUrls"], [HOME, TOWER])

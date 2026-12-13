@@ -667,6 +667,29 @@ class RingCountApiTests(TestCase):
                          [(4, 8, 46)])
 
 
+class IngestMidiMarksCommandTests(TestCase, TmpDir):
+    def test_the_command_puts_each_bell_note_in_the_heads_file_for_the_graph(self):
+        d = self.tmpdir()
+        dev = os.path.join(d, "midiC9D0")
+        heads_path = os.path.join(d, "midi_heads.json")
+        with open(dev, "wb") as f:
+            f.write(bytes([NOTE_ON_CH1, 62, 100, 62, 0, 60, 100]))
+        with mock.patch.dict(os.environ, {C.MIDI_STATUS_ENV: os.path.join(d, "midi_status.json"),
+                                          C.MIDI_HEADS_ENV: heads_path}), \
+                mock.patch("events.management.commands.ingest_midi.setup_logging",
+                           return_value=logging.getLogger(C.LOGGER_NAME)):
+            call_command("ingest_midi", device=dev, transport=C.MIDI_TRANSPORT_RAW, once=True)
+        with open(heads_path) as f:
+            doc = json.load(f)
+        marks = [i["doc"] for i in doc["items"] if i["doc"]["type"] == C.HEADS_MARK_TYPE]
+        self.assertEqual(sorted((m["body"]["ch"], m["body"]["on"]) for m in marks),
+                         [(3, False), (3, True), (4, True)])
+        for m in marks:
+            self.assertEqual((m["schema"], m["body"]["via"]), (C.SERIAL_HB_SCHEMA, "midi"))
+            self.assertIsInstance(m["body"]["at_ms"], int)
+            self.assertEqual(m["body"]["stamped"], False)       # no stamp SysEx in this file
+
+
 class IngestMidiCommandTests(TestCase, TmpDir):
     def test_device_override_once_reads_the_file_and_stores_strokes(self):
         d = self.tmpdir()
@@ -684,6 +707,64 @@ class IngestMidiCommandTests(TestCase, TmpDir):
         self.assertEqual(doc["state"], C.INGEST_STATE_STOPPED)
         self.assertEqual(doc["midi"]["strokes"], 2)
         self.assertEqual(doc["midi"]["port"], "midi:" + dev)
+
+
+class MarkSinkTests(SimpleTestCase):
+    """Every bell note, ON and OFF, goes to mark_sink (the sandheads graph): an ON at the Pico's
+    stamped time, an OFF when it was read; never a reason to lose a stroke."""
+    WALL = 1792578276000
+
+    def pairer(self):
+        ing = FakeIngest()
+        p = midiingest.StampPairer(ing, midiingest.StrokeMaker(boot_id="midi0001"),
+                                   midiingest.MidiStatus(None))
+        self.marks = []
+        p.mark_sink = lambda ch, msg, at_ms, stamped: self.marks.append(
+            (ch, msg.kind, msg.note, msg.velocity, at_ms - self.WALL, stamped))
+        return p, ing
+
+    def at(self, p, tick, *msgs):
+        return p.handle(list(msgs), tick + self.WALL, tick)
+
+    def test_an_on_is_marked_at_the_picos_stamped_time_and_its_off_when_read(self):
+        p, _ = self.pairer()
+        self.at(p, 10000, stamp(0, 0, 500000))             # clock: offset -490000
+        self.at(p, 20000, on(65))
+        self.assertEqual(self.marks, [])                   # the ON waits for its stamp, as the stroke does
+        self.at(p, 20004, stamp(1, 1, 509950))             # the edge was 54 ms before the read
+        self.assertEqual(self.marks, [(1, C.MIDI_ON, 65, 100, 509950 - 490000, True)])
+        self.at(p, 20120, off(65))
+        self.assertEqual(self.marks[-1], (1, C.MIDI_OFF, 65, 0, 20120, False))
+
+    def test_an_unstamped_on_is_marked_at_arrival(self):
+        p, _ = self.pairer()
+        self.at(p, 7000, on(60))
+        p.expire(7000 + C.MIDI_STAMP_WAIT_MS)
+        self.assertEqual(self.marks, [(4, C.MIDI_ON, 60, 100, 7000, False)])
+
+    def test_off_before_the_stamp_still_comes_out_and_each_bell_by_its_own_channel(self):
+        p, _ = self.pairer()
+        self.at(p, 100, on(53), off(53), stamp(1, 8, 2000))
+        self.assertEqual([(m[0], m[1]) for m in self.marks], [(8, C.MIDI_OFF), (8, C.MIDI_ON)])
+
+    def test_other_channels_and_unmapped_notes_are_not_bell_notes(self):
+        p, _ = self.pairer()
+        self.at(p, 100, on(65, ch=2), off(65, ch=2), on(99), off(99))
+        p.flush()
+        self.assertEqual(self.marks, [])
+
+    def test_a_failing_sink_never_costs_a_stroke(self):
+        p, ing = self.pairer()
+        p.mark_sink = lambda *a: 1 / 0
+        self.at(p, 100, on(65), stamp(1, 1, 1000), off(65))
+        self.assertEqual(len(ing.docs), 1)
+        self.assertEqual(p.counters()["mark_errors"], 2)
+
+    def test_no_sink_no_marks(self):
+        p, ing = self.pairer()
+        p.mark_sink = None
+        self.at(p, 100, on(65), stamp(1, 1, 1000), off(65))
+        self.assertEqual(len(ing.docs), 1)
 
 
 # ---- the real kernel path: snd-virmidi --------------------------------------------

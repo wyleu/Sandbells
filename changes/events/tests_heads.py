@@ -287,6 +287,71 @@ class Views(TestCase):
         self.assertEqual(j["midi"]["n"], 2)
         self.assertEqual(self.client.get(reverse("farm_heads_serial") + "?midi_after=z").status_code, 400)
 
+    def test_poll_gives_the_midi_marks_with_their_age_and_the_serial_lines_as_they_were(self):
+        from .midiparse import NoteMessage
+        s = serialheads.HeadsFile(os.environ[C.SERIAL_HEADS_ENV])
+        s.connected(True)
+        s.line({"schema": C.SERIAL_HB_SCHEMA, "type": "align", "body": {"ch": 1, "n": 1}})
+        m = serialheads.HeadsFile(os.environ[C.MIDI_HEADS_ENV], keep=C.MIDI_HEADS_KEEP)
+        m.connected(True)
+        m.line(headscc.mark_doc(1, NoteMessage(C.MIDI_ON, 1, 65, 100), time.time() * 1000 - 250, True))
+        j = self.client.get(reverse("farm_heads_serial")).json()
+        mark = j["midi"]["items"][0]
+        self.assertEqual((mark["type"], mark["body"]["note"]), ("align_mark", 65))
+        self.assertTrue(250 <= mark["body"][C.HEADS_AGE_KEY] < 5000, mark["body"])
+        self.assertEqual(j["items"][0]["body"], {"ch": 1, "n": 1})
+
+
+class MarkDocs(SimpleTestCase):
+    """The bell notes for the graph: headscc.mark_doc, and the age the poll puts on them."""
+
+    def test_mark_doc_is_the_graphs_align_mark(self):
+        from .midiparse import NoteMessage
+        d = headscc.mark_doc(1, NoteMessage(C.MIDI_ON, 1, 65, 100), 1792578276123.0, True)
+        self.assertEqual(d, {"schema": C.SERIAL_HB_SCHEMA, "type": "align_mark",
+                             "body": {"ch": 1, "on": True, "note": 65, "vel": 100,
+                                      "at_ms": 1792578276123, "stamped": True, "via": "midi"}})
+        off = headscc.mark_doc(8, NoteMessage(C.MIDI_OFF, 1, 53, 0), 5, False)
+        self.assertEqual((off["body"]["on"], off["body"]["stamped"]), (False, False))
+        self.assertNotIn("align_mark", C.SERIAL_HEADS_TYPES)       # never relayed as a serial line
+
+    def file(self, path, wall):
+        f = serialheads.HeadsFile(path, wall=wall, keep=C.MIDI_HEADS_KEEP)
+        f.connected(True)
+        return f
+
+    def test_heads_aged_puts_the_age_of_each_doc_in_its_body(self):
+        from .midiparse import NoteMessage
+        path = os.path.join(tempfile.mkdtemp(), "m.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path))
+        clock = [1000.0]
+        f = self.file(path, lambda: clock[0])
+        d = headscc.HeadsCcDecoder(f.line)
+        for msg in MidiParser().feed(FULL):                # a whole report, written at t = 1000.0 s
+            d.cc(msg, 1000)
+        f.line(headscc.mark_doc(1, NoteMessage(C.MIDI_ON, 1, 65, 100), 1000300, True))   # a note at 1000.300 s
+        j = serialheads.heads(0, now_ms=1000900, path=path, aged=True)
+        by = {i["type"]: i for i in j["items"]}
+        self.assertEqual(by["align_mark"]["body"][C.HEADS_AGE_KEY], 600)    # 1000900 - 1000300: the note's own time
+        self.assertEqual(by["align"]["body"][C.HEADS_AGE_KEY], 900)         # 1000900 - 1000000: when written
+        # the original docs are not touched, and without aged nothing is added
+        plain = serialheads.heads(0, now_ms=1000900, path=path)
+        self.assertTrue(all(C.HEADS_AGE_KEY not in i["body"] for i in plain["items"]))
+        # a clock that ran back (or a note stamped ahead) is age 0, never negative
+        late = serialheads.heads(0, now_ms=900000, path=path, aged=True)
+        self.assertTrue(all(i["body"][C.HEADS_AGE_KEY] == 0 for i in late["items"]))
+
+    def test_the_midi_file_keeps_more_than_the_serial_one(self):
+        from .midiparse import NoteMessage
+        path = os.path.join(tempfile.mkdtemp(), "m.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path))
+        f = self.file(path, time.time)
+        for i in range(C.MIDI_HEADS_KEEP + 5):
+            f.line(headscc.mark_doc(1, NoteMessage(C.MIDI_ON, 1, 65, 100), i, True))
+        j = serialheads.heads(0, path=path)
+        self.assertEqual(len(j["items"]), C.MIDI_HEADS_KEEP)
+        self.assertGreater(C.MIDI_HEADS_KEEP, C.SERIAL_HEADS_KEEP)
+
 
 class SerialSide(SimpleTestCase):
     """ingest_serial: the port's other lines, the command relay, the reopen watchdog."""

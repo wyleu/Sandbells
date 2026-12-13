@@ -13,9 +13,12 @@ const SCHEMA = "sand.panel/v1";
 class Ctx {                       // canvas 2d recorder
   constructor() { this.calls = []; }
 }
-for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "fillText", "closePath", "setLineDash", "drawImage"]) {
+for (const m of ["fillRect", "moveTo", "lineTo", "beginPath", "closePath", "setLineDash", "drawImage"]) {
   Ctx.prototype[m] = function (...a) { this.calls.push([m, ...a]); };
 }
+// text keeps the colour it was drawn in as a last item: fillText [.., fillStyle], strokeText [.., strokeStyle (the halo)]
+Ctx.prototype.fillText = function (...a) { this.calls.push(["fillText", ...a, this.fillStyle]); };
+Ctx.prototype.strokeText = function (...a) { this.calls.push(["strokeText", ...a, this.strokeStyle]); };
 Ctx.prototype.stroke = function () { this.calls.push(["stroke", this.strokeStyle]); };   // with the colour it was drawn in
 Ctx.prototype.fill = function () { this.calls.push(["fill", this.fillStyle]); };
 Ctx.prototype.measureText = function (t) { return { width: String(t).length * 6 }; };
@@ -1134,7 +1137,7 @@ test("MIDI marks: ON is a lime filled triangle on a solid line, OFF a white outl
     assert.equal(keys.find((e) => /key-mk-note/.test(e.className)).textContent, "", "no 'old firmware' note");
     // the readout: the newest note, in words
     const midi = r.text(card, "val")[5], sub = r.text(card, "sub")[5];
-    assert.equal(midi.textContent, "OFF 65");
+    assert.equal(midi.textContent, "OFF 65");           // (no bell table in this rig: the number)
     assert.equal(sub.textContent, "handed to MIDI 1 ms after the beam change");
   });
 });
@@ -1234,8 +1237,21 @@ test("MIDI marks: the key says why there are none (older Pico, or USB), and the 
   frame(r, { mk: [] });                                      // marks supported, nothing sent
   assert.equal(note(), "");
   assert.ok(!hasOff(r.text(card, "key").find((e) => /key-mk-off/.test(e.className))));
-  frame(r, { via: "midi" });                                 // a USB report
-  assert.match(note(), /only over the Wi-Fi link/);
+  frame(r, { via: "midi" });                                 // a USB MIDI report: marks come as their own docs
+  assert.equal(note(), "");
+  assert.ok(!hasOff(r.text(card, "key").find((e) => /key-mk-on/.test(e.className))));
+});
+
+test("MIDI marks: no word says marks are missing over USB, and a link with none says so plainly", () => {
+  assert.ok(!/not over USB/.test(SRC), "the old legend is gone");
+  const r = rig(SERIAL);                                     // USB, but a Pico without USB MIDI (JSON lines on the data port)
+  serialUp(r);
+  const card = r.cards()[0];
+  r.timers.filter((t) => t.ms === 400)[0].fn();
+  serialUp(r, { n: 1, items: [r.msg("align", { ch: 1, n: 1, dt: 0, gap: 0, bits: "80", tower: "inactive", busy: false })] });
+  const note = r.text(card, "key").find((e) => /key-mk-note/.test(e.className)).textContent;
+  assert.match(note, /this link has none/);
+  assert.ok(!/USB MIDI, not/.test(note));
 });
 
 test("MIDI marks: a new watch (another head) starts with none", () => {
@@ -1249,6 +1265,176 @@ test("MIDI marks: a new watch (another head) starts with none", () => {
   });
 });
 
+
+// ---- the MIDI marks over USB MIDI (ingest_midi "align_mark" docs) and the note names in the bell's colour ----
+
+const NOTES = {                                             // Django's bells.align.note_table()
+  "65": { bell: 1, name: "F4", colour: "#ff2020" },         // dark enough for the light halo
+  "62": { bell: 3, name: "D4", colour: "#ffd000" },         // light: the dark halo
+  "53": { bell: 8, name: "F3", colour: "#8b0000" },
+};
+const HALO_LIGHT = "#f6ecd2", HALO_DARK = "#17130c";
+const MARK_DOC = (ch, on, note, age) => ({ ch, on, note, vel: on ? 100 : 0, at_ms: 1, stamped: true, via: "midi", rx_age_ms: age });
+const USB_FRAME = (age) => ({ ch: 1, n: 1, dt: 0, gap: 0, bits: "80", ma: 4.9, rb: 32768, thr: 32768, drv: 65535,
+                              pt: 1.95, tower: "inactive", busy: false, via: "midi", rx_age_ms: age });
+let usbN = 0;
+function usbRig() {                                         // USB MIDI, the head on show watched
+  const r = rig(Object.assign({ notes: NOTES }, SERIAL));
+  serialUp(r);
+  return r;
+}
+function usbPoll(r, docs) {                                 // one poll answered with these docs (frames and marks)
+  r.timers.filter((t) => t.ms === 400)[0].fn();
+  usbN += docs.length;
+  serialUp(r, { midi: { running: true, connected: true, n: usbN, items: docs, age_ms: 50 } });
+}
+const usbMark = (r, o) => r.msg("align_mark", MARK_DOC(o.ch === undefined ? 1 : o.ch, o.on, o.note, o.age));
+const nameCalls = (ctx, name) => ctx.calls.filter((c) => c[0] === "fillText" && c[1] === name);
+const MARGIN_L = 54, MARGIN_R = 50, PLOT_W = 400 - MARGIN_L - MARGIN_R;
+const xAtAge = (ms, win) => MARGIN_L + (1 - ms / (win || 10000)) * PLOT_W;
+
+test("USB marks: a note ON from USB MIDI is a mark on the graph, placed by its age, named F4 in bell 1's colour", () => {
+  withClock(700000, () => {
+    const r = usbRig();
+    const card = r.cards()[0];
+    const canvas = card.find((e) => e.tag === "canvas")[0];
+    usbPoll(r, [r.msg("align", USB_FRAME(0)), usbMark(r, { on: true, note: 65, age: 1500 })]);
+    assert.equal(r.Align.kept(1).marks, 1);
+    const c = drawn(r, canvas);
+    const xs = lineXs(c);
+    assert.equal(xs.length, 1);
+    assert.ok(Math.abs(xs[0] - xAtAge(1500)) <= 1, xs[0] + " vs " + xAtAge(1500));
+    assert.ok(c.calls.some((x) => x[0] === "fill" && x[1] === ON_COL), "ON is the filled lime triangle");
+    const n = nameCalls(c, "F4");
+    assert.equal(n.length, 1, "the name is written once");
+    assert.equal(n[0][4], "#ff2020", "in bell 1's colour");
+    const halo = c.calls.filter((x) => x[0] === "strokeText" && x[1] === "F4");
+    assert.equal(halo[0][4], HALO_LIGHT, "a dark colour gets the light halo");
+    assert.ok(n[0][2] > xs[0] && n[0][2] < xs[0] + 20, "beside its triangle");
+    // the readout, and the key live
+    assert.equal(r.text(card, "val")[5].textContent, "ON F4");
+    assert.equal(r.text(card, "sub")[5].textContent, "USB MIDI, bell 1");
+    const note = r.text(card, "key").find((e) => /key-mk-note/.test(e.className));
+    assert.equal(note.textContent, "");
+  });
+});
+
+test("USB marks: a light colour gets the dark halo; a note not in the bell table is its number", () => {
+  withClock(700000, () => {
+    const r = usbRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    usbPoll(r, [r.msg("align", USB_FRAME(0)), usbMark(r, { on: true, note: 62, age: 2000 }), usbMark(r, { on: true, note: 99, age: 4000 })]);
+    const c = drawn(r, canvas);
+    assert.equal(nameCalls(c, "D4")[0][4], "#ffd000");
+    assert.equal(c.calls.find((x) => x[0] === "strokeText" && x[1] === "D4")[4], HALO_DARK);
+    assert.equal(nameCalls(c, "99")[0][4], ON_COL, "unknown: the number, in the ON colour");
+  });
+});
+
+test("USB marks: the comparator and the mark are on one axis (both by their age), whatever the poll lag", () => {
+  withClock(700000, () => {
+    const r = usbRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    // a report made 300 ms ago says the beam is low; the note ON came at the same moment
+    usbPoll(r, [r.msg("align", Object.assign(USB_FRAME(300), { bits: "00" })), usbMark(r, { on: true, note: 65, age: 300 })]);
+    const c = drawn(r, canvas);
+    const low = c.calls.filter((x) => x[0] === "fillRect" && x[3] < 80 && x[2] > 0 && x[1] > 100).map((x) => x[1]);
+    const mark = lineXs(c);
+    assert.equal(mark.length, 1);
+    assert.ok(low.length >= 1 && Math.abs(low[low.length - 1] - mark[0]) <= 1.5, "low band starts where the mark is: " + low + " vs " + mark);
+    assert.ok(Math.abs(mark[0] - xAtAge(300)) <= 1);
+  });
+});
+
+test("USB marks: out of order is fine (an ON waits for its stamp), each is kept, and an OFF on top of an ON is not named twice, but is when there is room", () => {
+  withClock(700000, () => {
+    const r = usbRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    usbPoll(r, [r.msg("align", USB_FRAME(0)),
+                usbMark(r, { on: false, note: 65, age: 3990 }), usbMark(r, { on: true, note: 65, age: 4000 })]);   // the OFF listed first
+    assert.equal(r.Align.kept(1).marks, 2);
+    const c = drawn(r, canvas);
+    assert.equal(lineXs(c).length, 2);
+    assert.equal(nameCalls(c, "F4").length, 1, "10 ms apart: one name, the ON's");
+  });
+  withClock(700000, () => {
+    const r = usbRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    usbPoll(r, [r.msg("align", USB_FRAME(0)), usbMark(r, { on: true, note: 65, age: 1500 }), usbMark(r, { on: false, note: 65, age: 700 })]);
+    r.buttons(r.cards()[0], "2 s")[0].click();
+    const c = drawn(r, canvas);
+    assert.equal(nameCalls(c, "F4").length, 2, "far enough apart in the 2 s view: both named");
+  });
+});
+
+test("USB marks: the newest note by the right edge is named on its left, inside the graph", () => {
+  withClock(700000, () => {
+    const r = usbRig();
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    usbPoll(r, [r.msg("align", USB_FRAME(0)), usbMark(r, { on: true, note: 65, age: 0 })]);
+    const c = drawn(r, canvas), x = lineXs(c)[0];
+    const n = nameCalls(c, "F4")[0];
+    assert.ok(n[2] + 12 <= x, "written to the left of the line at " + x + ": " + n[2]);
+  });
+});
+
+test("USB marks: only the head being watched, and Stop keeps the picture", () => {
+  withClock(700000, () => {
+    const r = usbRig();
+    const card = r.cards()[0];
+    usbPoll(r, [r.msg("align", USB_FRAME(0)), usbMark(r, { ch: 2, on: true, note: 64, age: 100 }), usbMark(r, { on: true, note: 65, age: 100 })]);
+    assert.equal(r.Align.kept(1).marks, 1, "bell 2's note is not head 1's");
+    r.buttons(card, "Stop")[0].click();
+    usbPoll(r, [usbMark(r, { on: false, note: 65, age: 10 })]);
+    assert.equal(r.Align.kept(1).marks, 1, "nothing new is kept while stopped");
+    assert.equal(r.text(card, "val")[5].textContent, "OFF F4", "but the readout is live");
+    r.buttons(card, "Run")[0].click();
+    usbPoll(r, [usbMark(r, { on: false, note: 65, age: 10 })]);
+    assert.equal(r.Align.kept(1).marks, 2);
+  });
+});
+
+test("USB marks: bounded like the others, and junk is ignored", () => {
+  withClock(700000, (clk) => {
+    const r = usbRig();
+    usbPoll(r, [r.msg("align", USB_FRAME(0))]);
+    const docs = [];
+    for (let i = 0; i < 450; i++) docs.push(usbMark(r, { on: i % 2 === 0, note: 65, age: 10 + i }));
+    docs.push(r.msg("align_mark", { ch: 1, on: true, note: "x", rx_age_ms: 5 }), r.msg("align_mark", {}), r.msg("align_mark", { ch: 1, on: true, note: 65 }));
+    usbPoll(r, docs);
+    assert.ok(r.Align.kept(1).marks <= 400, "kept " + r.Align.kept(1).marks);
+    clk.adv(70000);
+    usbPoll(r, [usbMark(r, { on: true, note: 65, age: 0 })]);
+    assert.equal(r.Align.kept(1).marks, 1, "the old ones went with the history");
+  });
+});
+
+test("note names: over Wi-Fi too, a mark is named in its bell's colour", () => {
+  withClock(100000, () => {
+    const r = graphRig({ notes: NOTES });
+    const canvas = r.cards()[0].find((e) => e.tag === "canvas")[0];
+    frame(r, { mk: [ON_65(600), OFF_65(300)] });
+    const c = drawn(r, canvas);
+    assert.equal(nameCalls(c, "F4").length, 1);
+    assert.equal(nameCalls(c, "F4")[0][4], "#ff2020");
+  });
+});
+
+test("save: the note names are on the graph that goes in the saved picture", () => {
+  withClock(500000, () => {
+    const { r, card } = capRig([H7], { notes: NOTES });
+    frame(r, { mk: [ON_65(1000), OFF_65(500)] });
+    const scope = card.find((e) => e.tag === "canvas")[0];
+    const n = r.made.length;
+    saveBtn(card).click();
+    const pic = r.made[n];
+    const iDraw = pic.ctx.calls.findIndex((c) => c[0] === "drawImage" && c[1] === scope);
+    assert.ok(iDraw >= 0, "the card's graph is in the picture");
+    const names = nameCalls(scope.ctx, "F4");
+    assert.ok(names.length >= 1 && names[names.length - 1][4] === "#ff2020", "and it has the note name in the bell's colour");
+    assert.ok(pic.ctx.calls.every((c) => c[0] !== "fillText" || c[1] !== "F4"), "(the name is on the graph itself, drawn in once)");
+  });
+});
 
 // ---- Save readings and graph: which head is in this channel, and one button to keep what the card shows ----
 

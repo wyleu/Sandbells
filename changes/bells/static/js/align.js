@@ -32,7 +32,8 @@
  * Stop button freezes the drawing and the kept history (the Pico carries on),
  * Run carries on.  Over USB a report comes about once a second while strokes
  * are in progress, so the lines are coarse then; over /ws they are finer.
- * MIDI marks (sandswing midi_marks.py, over /ws only): each note ON and note
+ * MIDI marks (over /ws: sandswing midi_marks.py, in each frame's "mk"; over USB MIDI: ingest_midi's
+ * "align_mark" docs, one per bell note, each with its age in ms when the poll is answered): each note ON and note
  * OFF the concentrator sent for the head on show is drawn on the graph, ON as
  * a lime filled triangle pointing up on a solid line, OFF as a white outlined
  * triangle pointing down on a dashed line, with a big plain key under the graph
@@ -40,7 +41,10 @@
  * minus its age (ms before the frame was made), exactly as the comparator
  * samples are, so the two line up; the marker is where the note was handed to
  * MIDI, and in the 2 s view the ms after the beam change is written beside it.
- * Marks are kept and frozen with the rest of the graph.
+ * Marks are kept and frozen with the rest of the graph.  Each mark carries its note name
+ * (CFG.notes, from Django's bell_map: F4 = bell 1 ... F3 = bell 8) written in that bell's colour, with a
+ * halo of the opposite lightness so every colour can be read; it is part of the canvas, so it is in
+ * the saved picture too.  Over USB a report or a mark is placed by Date.now() minus its rx_age_ms.
  * Save readings and graph (needs CFG.heads, from Django): the card says which physical head
  * the Head records put in this channel ("Head 7 (from records)"; "No head recorded in channel 1"
  * with a link when none; a plain message when two claim it).  ONE big button posts what the card
@@ -87,7 +91,18 @@
   var MARK_ON_KEY = "\u25B2 MIDI note ON";
   var MARK_OFF_KEY = "\u25BD MIDI note OFF";
   var MARK_OLD_TEXT = "MIDI marks: this Pico has no marks yet (needs the newer sandswing)";
-  var MARK_USB_TEXT = "MIDI marks: only over the Wi-Fi link, not over USB";
+  var MARK_LINK_TEXT = "MIDI marks: this link has none (they come with USB MIDI or the Wi-Fi link)";
+  var MARK_TYPE = "align_mark";      // events.constants.HEADS_MARK_TYPE: one bell note from ingest_midi
+  var AGE_KEY = "rx_age_ms";         // events.constants.HEADS_AGE_KEY
+  var VIA_MIDI = "midi";             // a frame or mark that came by USB MIDI
+  var MARK_NAME_FONT = "bold 13px system-ui, sans-serif";
+  var MARK_NAME_GAP = 3;         // px between a triangle and its note name
+  var MARK_NAME_DROP = 8;        // the name's baseline, px below the triangle's centre
+  var MARK_NAME_HALO = 3;        // px: the outline that keeps a dark or a light colour readable
+  var MARK_HALO_LIGHT = "#f6ecd2", MARK_HALO_DARK = "#17130c";
+  var MARK_DARK_LUMA = 110;      // a bell colour darker than this (0-255) gets the light halo
+  var LUMA_R = 0.299, LUMA_G = 0.587, LUMA_B = 0.114;
+  var HEX_RADIX = 16, HEX_DIGITS = 2, RGB_MAX = 255;
   var HOLD_MAX_MS = 5000;        // a value is held on the graph this long; then the line ends (no data)
   var VOLT_MIN_SPAN = 0.4;       // the volts scale is never narrower than this
   var MA_STEP = 5;               // the mA scale tops out at a whole multiple of this
@@ -153,6 +168,21 @@
   function inList(v, list) {
     for (var i = 0; i < list.length; i++) if (list[i] === v) return true;
     return false;
+  }
+
+  /* a note's bell, name and colour (CFG.notes: Django's bell_map); unknown notes are the number, in the ON / OFF colour */
+  function noteInfo(note) {
+    var n = (CFG.notes || {})[String(note)];
+    return n && n.name ? n : null;
+  }
+
+  function noteName(note) { var n = noteInfo(note); return n ? n.name : String(note); }
+
+  function lumaOf(hex) {            // "#rrggbb" -> 0..255
+    var c = /^#([0-9a-f]{6})$/i.exec(hex || "");
+    if (!c) return RGB_MAX;
+    var v = parseInt(c[1], HEX_RADIX), step = HEX_DIGITS * 4;
+    return LUMA_R * ((v >> (2 * step)) & RGB_MAX) + LUMA_G * ((v >> step) & RGB_MAX) + LUMA_B * (v & RGB_MAX);
   }
 
   function pct(v) { return v === null || v === undefined ? "—" : (v * 100 / 65535).toFixed(1) + " %"; }
@@ -774,13 +804,36 @@
     }
   }
 
+  function ageOf(b) { return isNum(b[AGE_KEY]) && b[AGE_KEY] > 0 ? b[AGE_KEY] : 0; }
+
+  /* One bell note from ingest_midi (USB MIDI): a mark on the graph of the head on show, at the
+     time it happened.  The Pi worked out its age when it answered the poll, so Date.now() minus
+     that is the same axis the comparator is on. */
+  function onMark(m) {
+    var b = m.body || {};
+    var card = S.cards[b.ch];
+    if (!card || b.ch !== S.want || !isNum(b.note)) return;
+    var mk = { t: Date.now() - ageOf(b), on: b.on === true, note: b.note, vel: b.vel, lag: 0, went: true, usb: true };
+    if (!card.frozen) {                         // Stop: nothing new is kept
+      var i = card.marks.length;
+      while (i > 0 && card.marks[i - 1].t > mk.t) i--;      // notes can arrive out of order (an ON waits for its stamp)
+      card.marks.splice(i, 0, mk);
+      trimMarks(card, Date.now() - HIST_KEEP_MS);
+    }
+    card.midiR.val.textContent = (mk.on ? "ON " : "OFF ") + noteName(mk.note);
+    var info = noteInfo(mk.note);
+    card.midiR.sub.textContent = "USB MIDI" + (info ? ", bell " + info.bell : "");
+  }
+
   function onFrame(m) {
     var b = m.body || {};
     var card = S.cards[b.ch];
     setTower(b.tower);
     takeBench(b);
     if (!card || b.ch !== S.want) return;       // a late frame of a head we stopped watching
-    if (!card.frozen) recordFrame(card, b, Date.now());   // Stop: nothing new is kept
+    var rx = Date.now();
+    if (b.via === VIA_MIDI) rx = Math.max(card.cmpRx || 0, rx - ageOf(b));   // a USB report: when it was made, not when polled
+    if (!card.frozen) recordFrame(card, b, rx);   // Stop: nothing new is kept
     refreshKey(card, b);
     card.thr = b.thr === undefined ? null : b.thr;
     card.drv = b.drv === undefined ? null : b.drv;
@@ -900,6 +953,7 @@
   function dispatch(m) {
     if (!m || m.schema !== SCHEMA) return;
     if (m.type === "align") onFrame(m);
+    else if (m.type === MARK_TYPE) onMark(m);
     else if (m.type === "align_ack") onAck(m);
     else if (m.type === "align_info") onInfo(m);
     else if (m.type === "heartbeat") onHeartbeat(m);
@@ -1392,6 +1446,10 @@
         });
       }
     }
+    trimMarks(card, cut);
+  }
+
+  function trimMarks(card, cut) {
     while (card.marks.length && (card.marks[0].t < cut || card.marks.length > MARKS_MAX)) card.marks.shift();
   }
 
@@ -1438,10 +1496,10 @@
     card.keyPt.className = pt ? "key key-pt" : "key key-pt off";
     card.keyPt.textContent = pt ? "PT level (Orange/White, head 1 only)" :
       "PT level: not on this head (only head 1 has the wire)";
-    var mk = Array.isArray(b.mk);
+    var mk = Array.isArray(b.mk) || b.via === VIA_MIDI;     // marks come in /ws frames, and as USB MIDI marks
     card.keyOn.className = mk ? "key key-mk-on" : "key key-mk-on off";
     card.keyOff.className = mk ? "key key-mk-off" : "key key-mk-off off";
-    card.keyMk.textContent = mk ? "" : (CFG.via === "serial" || b.via === "midi" ? MARK_USB_TEXT : MARK_OLD_TEXT);
+    card.keyMk.textContent = mk ? "" : (CFG.via === "serial" ? MARK_LINK_TEXT : MARK_OLD_TEXT);
   }
 
   /* the newest note this frame brought, in words (it keeps moving while the graph is stopped) */
@@ -1452,7 +1510,7 @@
       if (mk[i] && isNum(mk[i][MK_NOTE])) m = mk[i];
     }
     if (!m) return;
-    card.midiR.val.textContent = (m[MK_ON] === 1 ? "ON " : "OFF ") + m[MK_NOTE];
+    card.midiR.val.textContent = (m[MK_ON] === 1 ? "ON " : "OFF ") + noteName(m[MK_NOTE]);
     card.midiR.sub.textContent = m[MK_WENT] === 1 ?
       "handed to MIDI " + (isNum(m[MK_LAG]) ? m[MK_LAG] : 0) + " ms after the beam change" :
       "no MIDI port took it";
@@ -1514,8 +1572,8 @@
 
   /* the MIDI notes: a line up the graph and a big triangle at the foot, ON
      lime / filled / up / solid, OFF white / outlined / down / dashed */
-  function drawMarks(g, card, t0, end, xOf, laneT, plotB) {
-    var yTri = plotB - MARK_HALF - 3;
+  function drawMarks(g, card, t0, end, xOf, laneT, plotB, plotR) {
+    var yTri = plotB - MARK_HALF - 3, last = { l: 0, r: 0 };
     var text = S.graphMs <= MARK_TEXT_MAX_MS;
     for (var i = 0; i < card.marks.length; i++) {
       var m = card.marks[i];
@@ -1550,8 +1608,31 @@
         g.font = "11px system-ui, sans-serif";
         g.fillText("+" + m.lag + " ms", x + MARK_HALF + 2, yTri - 2);
       }
+      markName(g, m, x, yTri, plotR, last);
     }
     g.globalAlpha = 1;
+  }
+
+  /* the note's name beside its triangle, in the bell's colour with a halo; on its left when there
+     is no room on the right (the newest notes); skipped when it would sit on the last name written
+     (an OFF a few ms after its ON), so the names stay readable.  last {l, r}: that name's extent. */
+  function markName(g, m, x, yTri, plotR, last) {
+    var info = noteInfo(m.note);
+    var name = info ? info.name : String(m.note);
+    var col = info && info.colour ? info.colour : (m.on ? MARK_ON_COLOUR : MARK_OFF_COLOUR);
+    g.font = MARK_NAME_FONT;
+    var w = wide(g, name), left = x + MARK_HALF + MARK_NAME_GAP;
+    if (left + w > plotR) left = x - MARK_HALF - MARK_NAME_GAP - w;      // no room on the right: write it on the left
+    if (left < last.r && left + w > last.l) return;
+    g.textAlign = "left";
+    g.lineJoin = "round";
+    g.lineWidth = MARK_NAME_HALO;
+    g.strokeStyle = lumaOf(col) < MARK_DARK_LUMA ? MARK_HALO_LIGHT : MARK_HALO_DARK;
+    g.strokeText(name, left, yTri + MARK_NAME_DROP);
+    g.fillStyle = col;
+    g.fillText(name, left, yTri + MARK_NAME_DROP);
+    last.l = left;
+    last.r = left + w;
   }
 
   function drawCard(card, now) {
@@ -1682,7 +1763,7 @@
       drawSteps(g, card.hist, "ma", end, xOf, yM);
     }
 
-    drawMarks(g, card, t0, end, xOf, laneT, plotB);
+    drawMarks(g, card, t0, end, xOf, laneT, plotB, xb);
 
     if (card.frozen) {
       g.fillStyle = "#ffd978";

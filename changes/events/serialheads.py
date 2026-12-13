@@ -227,17 +227,33 @@ class HeadsFile:
         self.write()
 
 
-def heads(after=0, now_ms=None, path=None):
+def _aged(item, now):
+    """The item's doc with C.HEADS_AGE_KEY in its body: ms from when it was true to now.  A mark
+    says when in "at_ms" (the note); any other doc is as old as the file line (when it was written)."""
+    doc = item["doc"]
+    body = doc.get("body") if isinstance(doc, dict) else None
+    if not isinstance(body, dict):
+        return doc
+    since = body.get("at_ms") if doc.get("type") == C.HEADS_MARK_TYPE else item.get("ms")
+    if not isinstance(since, (int, float)) or isinstance(since, bool):
+        return doc
+    out = dict(doc)
+    out["body"] = dict(body, **{C.HEADS_AGE_KEY: max(0, int(now - since))})
+    return out
+
+
+def heads(after=0, now_ms=None, path=None, aged=False):
     """For the page's poll: {"running", "connected", "n", "items" (newer than
     after, oldest first: the Pico's docs), "age_ms" (of the newest line),
     "relayed", "dropped"}.  running False: no file, or ingest_serial is not
-    writing it."""
+    writing it.  aged: every item's body carries C.HEADS_AGE_KEY (the MIDI file: the page
+    places readings and notes by it)."""
     doc, file_age = read_ingest_status(path or heads_path())
     now = int(time.time() * C.MS_PER_S) if now_ms is None else now_ms
     if not doc or doc.get("schema") != C.SERIAL_HEADS_SCHEMA:
         return {"running": False, "connected": False, "n": 0, "items": [], "age_ms": None,
                 "relayed": 0, "dropped": 0}
-    items = [i["doc"] for i in doc.get("items") or []
+    items = [_aged(i, now) if aged else i["doc"] for i in doc.get("items") or []
              if isinstance(i, dict) and isinstance(i.get("n"), int) and i["n"] > after]
     last = doc.get("last_line_ms")
     return {"running": True, "connected": bool(doc.get("connected")), "n": doc.get("n", 0),

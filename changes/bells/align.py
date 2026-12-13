@@ -15,6 +15,8 @@ import json
 
 from events.constants import CONCENTRATOR_FAMILY
 
+from . import bell_map
+
 # survey kinds with a laser fitted and allowed to be driven (sandswing
 # align_scope.ACTIVE_KINDS).  Not: empty, trigger, loopback, fault.
 ACTIVE_KINDS = ("head_new", "head_old", "head_laser")
@@ -67,6 +69,15 @@ def pick(instances, index=None):
     return None, None
 
 
+def note_table():
+    """{"65": {"bell": 1, "name": "F4", "colour": "#ff2020"}, ...}: every bell note's number, name and
+    colour, from bells/bell_map.py (the colours are the front page's, bell_band.js), for the graph's
+    MIDI mark labels."""
+    colours = bell_map.colours()[0]
+    return {str(midi): {"bell": number, "name": name, "colour": colours[number]}
+            for number, midi, name in bell_map.BELLS}
+
+
 def page_config(inst, via=VIA_WS, serial_urls=None, heads_urls=None):
     """The dict the page's JS reads (rendered with json_script).
     serial_urls: {"cmdUrl", "pollUrl", "logUrl"} (the views' reverse()).
@@ -76,7 +87,8 @@ def page_config(inst, via=VIA_WS, serial_urls=None, heads_urls=None):
     cfg = {"id": inst.get("id", ""), "name": inst.get("name", ""),
            "wsUrls": ws_urls(inst), "keepAliveMs": KEEPALIVE_MS,
            "windowMs": WINDOW_MS, "activeKinds": list(ACTIVE_KINDS),
-           "laserTestKinds": list(LASER_TEST_KINDS), "via": via}
+           "laserTestKinds": list(LASER_TEST_KINDS), "via": via,
+           "notes": note_table()}
     if serial_urls:
         cfg["serial"] = dict(serial_urls, pollMs=EC.SERIAL_HEADS_POLL_MS,
                              liveMs=EC.SERIAL_HEADS_LIVE_MS)

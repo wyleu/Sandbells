@@ -533,6 +533,15 @@ HEADS_TRACE_MS = 2000
 HEADS_TRACE_MAX = 64
 MIDI_HEADS_PATH = "/run/sandbells-ingest/midi_heads.json"
 MIDI_HEADS_ENV = "SANDBELLS_MIDI_HEADS"
+# The MIDI notes of the bell channels (ON and OFF) go in the same file as the readings, one
+# "align_mark" doc each, so the sandheads graph can draw them when the concentrator is on USB MIDI
+# (over Wi-Fi they come in the Pico's own frames).  The file keeps the newest MIDI_HEADS_KEEP docs.
+MIDI_HEADS_KEEP = 64
+HEADS_MARK_TYPE = "align_mark"
+# the poll adds this to the body of every MIDI-path doc: ms since the doc was true (a mark: since
+# the note; a report: since ingest_midi wrote it), counted on this Pi's clock when the poll is
+# answered, so the page needs no clock of its own to agree with it
+HEADS_AGE_KEY = "rx_age_ms"
 
 # ---- PT level log (day / night drift of the phototransistor) -----------------
 # The heartbeat's body "pt" = [ch, volts, spread] (sandswing pt_level.brief, the

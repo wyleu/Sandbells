@@ -321,6 +321,13 @@ class StrokeMaker:
     def ch_of(self, msg):
         return self.note_to_ch[msg.note]
 
+    def bell_of(self, msg):
+        """The bell channel of a note ON or OFF on the stroke channel that MIDI_NOTE_TO_CH
+        maps, else None (what the graph draws a mark for)."""
+        if self.channel != C.MIDI_CHANNEL_ANY and msg.channel != self.channel:
+            return None
+        return self.note_to_ch.get(msg.note)
+
     def event(self, msg, utc_ms, tick_ms, extra=None):
         """extra: more body fields (the stamp's)."""
         self.seq += 1
@@ -449,6 +456,8 @@ class StampPairer:
         self.ccs = 0                 # Control Changes (sandheads readings), not strokes
         self.cc_sink = None          # (CcMessage, utc_ms): headscc.HeadsCcDecoder.cc
         self.cc_errors = 0
+        self.mark_sink = None        # (bell ch, NoteMessage, utc_ms, stamped): headscc.mark_doc -> the graph
+        self.mark_errors = 0
         self.last_pico_ms = None
         self.last_stamp_ms = None    # this Pi's wall ms when the last stamp/clock arrived
         self.wall_minus_tick = None  # utc ms - monotonic ms at the last read
@@ -476,6 +485,10 @@ class StampPairer:
                 continue
             why = self.maker.why_not(msg)
             self.status.note(msg, utc_ms, why is None, why if why != "note_offs" else None)
+            if msg.kind == C.MIDI_OFF:
+                bell = self.maker.bell_of(msg)         # an OFF has no stamp: when it was read
+                if bell is not None:
+                    self._mark(bell, msg, utc_ms, False)
             if why is None:
                 ch = self.maker.ch_of(msg)
                 if ch in self.pending:                 # its stamp never came
@@ -502,6 +515,17 @@ class StampPairer:
         return self._store(stamp.ch, stamp)
 
     # ---- out ------------------------------------------------------------
+    def _mark(self, ch, msg, utc_ms, stamped):
+        """The note for the sandheads graph (never lets a failure reach the strokes)."""
+        if self.mark_sink is None:
+            return
+        try:
+            self.mark_sink(ch, msg, utc_ms, stamped)
+        except Exception as e:
+            self.mark_errors += 1
+            if self.mark_errors % C.SERIAL_ERR_LOG_EVERY == 1:
+                log.warning("sandheads mark (%d): %s", self.mark_errors, e)
+
     def _store(self, ch, stamp=None):
         msg, utc_ms, tick_ms = self.pending.pop(ch)
         extra = {C.MIDI_BODY_STAMPED: False}
@@ -514,6 +538,7 @@ class StampPairer:
             self.stamped += 1
         else:
             self.unstamped += 1
+        self._mark(ch, msg, utc_ms, host is not None)     # a NoteOn: the stamped time when there is one
         self.ingest.handle_frame(self.maker.event(msg, utc_ms, tick_ms, extra), peer=self.peer)
         return 1
 
@@ -552,7 +577,8 @@ class StampPairer:
                 "seq_gaps": c.seq_gaps, "seq_missing": c.seq_missing, "seq_odd": c.seq_odd,
                 "last_seq": c.last_seq, "last_pico_ms": self.last_pico_ms,
                 "last_stamp_ms": self.last_stamp_ms,
-                "wait_ms": self.wait_ms, "held": len(self.pending), "ccs": self.ccs}
+                "wait_ms": self.wait_ms, "held": len(self.pending), "ccs": self.ccs,
+                "mark_errors": self.mark_errors}
 
 
 def handle_notes(msgs, ingest, maker, status, utc_ms, tick_ms, peer=None, pairer=None):
@@ -601,13 +627,14 @@ def serve(source, ingest, stop, maker, status, find=None, idle_s=C.MIDI_IDLE_S,
 
 def run(ingest, stop, status, find=find_port, opener=open_source,
         transport=C.MIDI_TRANSPORT_AUTO, maker=None, reconnect_s=C.MIDI_RECONNECT_S,
-        idle_s=C.MIDI_IDLE_S, once=False, cc_sink=None):
+        idle_s=C.MIDI_IDLE_S, once=False, cc_sink=None, mark_sink=None):
     """Find the Pico, read it, and again after an unplug, until stop.  once:
     return after the first disconnect (tests, a manual check).  Flushes on
     the way out."""
     maker = maker or StrokeMaker()
     pairer = StampPairer(ingest, maker, status)
     pairer.cc_sink = cc_sink
+    pairer.mark_sink = mark_sink
     waiting_logged = False
     try:
         while not stop.is_set():

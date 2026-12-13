@@ -70,6 +70,16 @@ def bits_hex(bits):
     return binascii.hexlify(bytes(pack)).decode()
 
 
+def mark_doc(ch, msg, at_ms, stamped):
+    """One bell note (midiparse.NoteMessage, on a mapped bell channel) -> the doc the sandheads
+    graph draws as a mark.  at_ms: this Pi's wall ms of the note (the Pico's own stamp
+    when stamped, else when it was read).  Same shape as sandswing's "mk" record, by name."""
+    return {"schema": C.SERIAL_HB_SCHEMA, "type": C.HEADS_MARK_TYPE,
+            "body": {"ch": ch, "on": msg.kind == C.MIDI_ON, "note": msg.note,
+                     "vel": msg.velocity, "at_ms": int(at_ms), "stamped": bool(stamped),
+                     "via": "midi"}}
+
+
 class HeadsCcDecoder:
     """cc(msg, utc_ms) -> calls out(doc) for every whole report."""
 

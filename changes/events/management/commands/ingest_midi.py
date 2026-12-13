@@ -12,6 +12,8 @@ the Strokes page shows it.  midiingest.py has the details.
 Control Changes on HEADS_CC_CHANNEL (16) are the sandheads page's readings
 and acks (sandswing heads_cc.py), never strokes: headscc.py turns them into
 align docs in MIDI_HEADS_PATH (midi_heads.json) for /farm/heads/serial/.
+Every bell note, ON and OFF, also goes there as an "align_mark" doc (headscc.mark_doc) so the
+sandheads graph can draw it: an ON at the Pico's stamped time, an OFF when it was read.
 SIGTERM / SIGINT stop the loop; the buffer is flushed before exit.
 
 One tmpfs file: MIDI_STATUS_PATH (midi_status.json: port, connected, notes,
@@ -24,7 +26,7 @@ import threading
 
 from django.core.management.base import BaseCommand
 
-from events.headscc import HeadsCcDecoder, midi_heads_path
+from events.headscc import HeadsCcDecoder, mark_doc, midi_heads_path
 from events.serialheads import HeadsFile
 from events import constants as C
 from events import midiingest
@@ -78,13 +80,17 @@ class Command(BaseCommand):
             ingest = Ingest(EventStore(), status=status)
             status.maybe_write(ingest, force=True)
             # sandheads readings (MIDI CC, channel HEADS_CC_CHANNEL) -> the page's file
-            heads = HeadsFile(midi_heads_path())
+            heads = HeadsFile(midi_heads_path(), keep=C.MIDI_HEADS_KEEP)
             heads.connected(True)
             decoder = HeadsCcDecoder(heads.line)
+
+            def mark_sink(ch, msg, at_ms, stamped):      # each bell note -> a mark on the graph
+                heads.line(mark_doc(ch, msg, at_ms, stamped))
+
             midiingest.run(ingest, stop, status, find=find, transport=opts["transport"],
                            maker=midiingest.StrokeMaker(channel=opts["channel"]),
                            reconnect_s=opts["reconnect"], once=opts["once"],
-                           cc_sink=decoder.cc)
+                           cc_sink=decoder.cc, mark_sink=mark_sink)
         finally:
             restore_signal_handlers(previous)
             if ingest is not None:
