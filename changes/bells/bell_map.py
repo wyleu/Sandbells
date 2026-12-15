@@ -4,8 +4,10 @@ Tower MIDI range, the same as sandswing ring.NOTES and events
 MIDI_NOTE_TO_CH: bell 1 (treble) is F4 = MIDI 65, down to bell 8 (tenor)
 F3 = MIDI 53.  This is the only place those MIDI numbers are written.
 
-Colours come from BELL_COLOURS in changes/bells/static/js/bell_band.js
-(the front-page list); a matching fallback is used if that file is not found.
+Each bell's identity (its cable colour: name, hue, saturation) is BELL_IDENTITY in
+changes/bells/static/js/bell_band.js, the front-page list; bell_colour.py has the one
+rule that turns it into the screen, print and LED colours.  A matching fallback is
+used if that file is not found.
 
 Stdlib only, no Django: tools/chimes (ly2chime, zss2ly, chime-build) and
 the Django apps both import this.
@@ -16,6 +18,11 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+
+try:                                   # inside Django: bells.bell_colour
+    from . import bell_colour
+except ImportError:                    # tools/chimes: plain module on sys.path
+    import bell_colour
 
 # (bell number, MIDI note, note name).  Bell 1 = treble, bell 8 = tenor.
 # sandswing src/ring.py NOTES and events.constants.MIDI_NOTE_TO_CH must match.
@@ -59,13 +66,12 @@ PITCH_CLASSES = frozenset(_SPELLING_PC)
 # Shift search: enough to bring any MIDI note 0..127 into F4..F3.
 _SHIFT_OCTAVES = range(-6, 7)
 
-# Copy of BELL_COLOURS in bell_band.js, used only if that file is not found.
-COLOURS_FALLBACK = {
-    1: "#ff2020", 2: "#ff8c00", 3: "#ffd000", 4: "#22c022",
-    5: "#00d4d4", 6: "#2050ff", 7: "#e000e0", 8: "#8b0000",
-}
+# The screen colours of the fallback identity (bell_colour.IDENTITY_FALLBACK), used only
+# if bell_band.js is not found.
+COLOURS_FALLBACK = {number: bell_colour.screen_hex(identity)
+                    for number, identity in bell_colour.IDENTITY_FALLBACK.items()}
 
-_colours_cache = None
+_identity_cache = None
 
 
 def is_bell(midi: int) -> bool:
@@ -166,22 +172,30 @@ def _bell_band_candidates():
     return out
 
 
-def parse_bell_colours(text: str):
-    m = re.search(r"BELL_COLOURS\s*=\s*\{([^}]*)\}", text)
+def parse_bell_identity(text: str):
+    """BELL_IDENTITY in bell_band.js -> {bell number: {"name", "hue", "sat"[, "light"]}}, or None
+    if it is not there complete."""
+    m = re.search(r"BELL_IDENTITY\s*=\s*\{(.*?)\n\s*\};", text, re.S)
     if not m:
         return None
-    found = {int(a): "#" + b.lower()
-             for a, b in re.findall(r'(\d+)\s*:\s*"#([0-9A-Fa-f]{6})"', m.group(1))}
+    found = {}
+    for number, body in re.findall(r"(\d+)\s*:\s*\{([^}]*)\}", m.group(1)):
+        fields = {}
+        for key, value in re.findall(r'(\w+)\s*:\s*("[^"]*"|-?\d+)', body):
+            fields[key] = value.strip('"') if value.startswith('"') else int(value)
+        if not {bell_colour.KEY_NAME, bell_colour.KEY_HUE, bell_colour.KEY_SAT} <= set(fields):
+            return None
+        found[int(number)] = fields
     if set(found) != set(range(1, 9)):
         return None
     return found
 
 
-def colours():
-    """-> (bell_number -> '#rrggbb', source description)."""
-    global _colours_cache
-    if _colours_cache is not None:
-        return _colours_cache
+def identities():
+    """-> (bell_number -> identity dict, source description)."""
+    global _identity_cache
+    if _identity_cache is not None:
+        return _identity_cache
     seen = set()
     for p in _bell_band_candidates():
         try:
@@ -191,10 +205,33 @@ def colours():
         if p in seen or not p.is_file():
             continue
         seen.add(p)
-        got = parse_bell_colours(p.read_text())
+        got = parse_bell_identity(p.read_text())
         if got:
-            _colours_cache = (got, str(p))
-            return _colours_cache
-    _colours_cache = (dict(COLOURS_FALLBACK),
-                      "embedded fallback (bell_band.js not found)")
-    return _colours_cache
+            _identity_cache = (got, str(p))
+            return _identity_cache
+    _identity_cache = (dict(bell_colour.IDENTITY_FALLBACK),
+                       "embedded fallback (bell_band.js not found)")
+    return _identity_cache
+
+
+def colours():
+    """-> (bell_number -> screen '#rrggbb', source description): the front page's colours."""
+    found, src = identities()
+    return {n: bell_colour.screen_hex(i) for n, i in found.items()}, src
+
+
+def print_colours():
+    """-> (bell_number -> '#rrggbb' for LilyPond noteheads on white paper, source)."""
+    found, src = identities()
+    return {n: bell_colour.print_hex(i) for n, i in found.items()}, src
+
+
+def led_colours():
+    """-> (bell_number -> (r, g, b) for an RGB LED, source)."""
+    found, src = identities()
+    return {n: bell_colour.led_rgb(i) for n, i in found.items()}, src
+
+
+def cable_names():
+    """-> {bell number: the cable colour's name}."""
+    return {n: i[bell_colour.KEY_NAME] for n, i in identities()[0].items()}

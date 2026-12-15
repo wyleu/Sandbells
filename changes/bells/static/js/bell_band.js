@@ -6,10 +6,53 @@
     rl: { x:  0.35, y:  0.30 },
     ll: { x: -0.35, y:  0.30 }
   };
-  var BELL_COLOURS = {
-    1: "#ff2020", 2: "#ff8c00", 3: "#ffd000", 4: "#22c022",
-    5: "#00d4d4", 6: "#2050ff", 7: "#e000e0", 8: "#8b0000"
+  /* The identity of each bell: the colour of the cable that plugs into its socket. A name and a hue
+   * (degrees), a saturation (percent) and, where it must differ from full brightness, a lightness
+   * (percent). Grey has saturation 0, so no hue; pink is a light red-magenta. This is the one place
+   * the colours are written: every colour in Sandbells (this page, the heads graph, /bell_map, the
+   * LilyPond noteheads) is worked out from it by the rule in bell_colour.py, which bell_map.py reads
+   * this table for. tests_bell_colour.py runs this file and holds the two rules together. */
+  var BELL_IDENTITY = {
+    1: { name: "red",    hue: 0,   sat: 100 },
+    2: { name: "orange", hue: 35,  sat: 100 },
+    3: { name: "yellow", hue: 55,  sat: 100 },
+    4: { name: "green",  hue: 120, sat: 100 },
+    5: { name: "blue",   hue: 225, sat: 100 },
+    6: { name: "purple", hue: 285, sat: 100 },
+    7: { name: "pink",   hue: 335, sat: 100, light: 72 },
+    8: { name: "grey",   hue: 0,   sat: 0,   light: 63 }
   };
+  var HUE_TURN = 360;       // degrees in a full turn of the colour wheel
+  var HUE_SECTOR = 60;      // degrees per sector of the wheel
+  var PERCENT = 100;
+  var CHANNEL_MAX = 255;    // an 8 bit colour channel
+  var LIGHT_FULL = 50;      // lightness of a fully bright colour (an identity may give its own)
+  var BELL_FIRST = 1;
+  var BELL_LAST = 8;
+  var HEX_RADIX = 16;
+  var HEX_DIGITS = 2;
+
+  /* HSL to "#rrggbb": the same rule, and the same rounding (half up), as bell_colour.hsl_to_rgb */
+  function hslHex(hue, sat, light) {
+    var s = sat / PERCENT, l = light / PERCENT;
+    var chroma = (1 - Math.abs(2 * l - 1)) * s;
+    var h = (((hue % HUE_TURN) + HUE_TURN) % HUE_TURN) / HUE_SECTOR;
+    var x = chroma * (1 - Math.abs(h % 2 - 1));
+    var m = l - chroma / 2;
+    var sector = [[chroma, x, 0], [x, chroma, 0], [0, chroma, x], [0, x, chroma], [x, 0, chroma], [chroma, 0, x]][Math.floor(h)];
+    return "#" + sector.map(function (c) {
+      var v = Math.round((c + m) * CHANNEL_MAX).toString(HEX_RADIX);
+      while (v.length < HEX_DIGITS) v = "0" + v;
+      return v;
+    }).join("");
+  }
+
+  function screenHex(identity) {
+    return hslHex(identity.hue, identity.sat, identity.light == null ? LIGHT_FULL : identity.light);
+  }
+
+  var BELL_COLOURS = {};
+  for (var bellNo = BELL_FIRST; bellNo <= BELL_LAST; bellNo++) BELL_COLOURS[bellNo] = screenHex(BELL_IDENTITY[bellNo]);
   var SIZE_SPREAD = 0.12;
   // 2-side = ll (short), 4-side = ru (long) — tape axis
   var TAPE_NEG = CLAPPER_POS.ll;
@@ -240,6 +283,8 @@
     setPose: setPose,
     settleDemo: settleDemo,
     layoutBellsOnCircle: layoutBellsOnCircle,
-    CLAPPER_POS: CLAPPER_POS
+    CLAPPER_POS: CLAPPER_POS,
+    BELL_IDENTITY: BELL_IDENTITY,
+    BELL_COLOURS: BELL_COLOURS
   };
 })(window);

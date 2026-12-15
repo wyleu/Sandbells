@@ -75,7 +75,7 @@ def main():
                      fill=not a.raw, ends=ends, one_page=a.one_page,
                      note=f'Joined from {Path(a.zss).name}, sequences {",".join(map(str, order))}.')
     off = sorted({z.nname(x[2]) for x in allnotes if x[2] not in z.BELLS})
-    print(f'bell colours: {z.load_bell_colours()[1]}')
+    print(f'bell colours: {z.load_print_colours()[1]}')
     print(f'wrote {ly}: {len(allnotes)} notes, {float(at):g} beats, tempo {tempo:g}, {bpb}/4, order {order}, one_page={a.one_page}')
     if bad: print(f'!! durations not expressible at beats {bad}')
     if off: print(f'!! notes off the 8 bells: {off}')

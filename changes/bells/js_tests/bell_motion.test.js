@@ -156,5 +156,6 @@ test("bell_band.js: each pad is placed by its own transform and its click is the
   eight.listeners.click({});
   assert.deepEqual(pressed, [8]);
   const clap = eight.children.find((c) => c.attrs.class === "bell-clapper-g").children.find((c) => c.attrs.class === "bell-clapper");
-  assert.equal(clap.attrs.fill, "#8b0000", "bell 8's clapper is the brown one");
+  assert.equal(clap.attrs.fill, win.BellBand.BELL_COLOURS[8], "bell 8's clapper is its own colour from the table");
+  assert.match(clap.attrs.fill, /^#([0-9a-f]{2})\1\1$/, "bell 8's cable is grey, so red = green = blue");
 });

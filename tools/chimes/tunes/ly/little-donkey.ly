@@ -4,34 +4,17 @@
 % First drafted by zss2ly.py from little-donkey-a.zss (sequences 0,32,64,96,128);
 % durations and bars then corrected by hand to match the printed sheet.
 % This file is now the source: do not regenerate it from the .zss.
-% Bell numbers: F5=1 E5=2 D5=3 C5=4 Bb4=5 A4=6 G4=7 F4=8.
+% Bell numbers: F4=1 E4=2 D4=3 C4=4 Bb3=5 A3=6 G3=7 F3=8 (written an octave up, treble_8).
 
 \header {
     title = "Little Donkey"
     tagline = "Sandbells"
 }
-% Bell colours from the Sandbells front page,
-% changes/bells/static/js/bell_band.js  BELL_COLOURS
-% (this copy: /workspace/chimes-work/Sandbells/changes/bells/static/js/bell_band.js).
-% Coloured by bell number (pitch and octave), so F5 and F4 differ.
-#(define color-mapping
-   (list
-    (cons (ly:make-pitch 1 3 NATURAL) (rgb-color (/ 255 255) (/ 32 255) (/ 32 255))) ; bell 1 F5 #ff2020
-    (cons (ly:make-pitch 1 2 NATURAL) (rgb-color (/ 255 255) (/ 140 255) (/ 0 255))) ; bell 2 E5 #ff8c00
-    (cons (ly:make-pitch 1 1 NATURAL) (rgb-color (/ 255 255) (/ 208 255) (/ 0 255))) ; bell 3 D5 #ffd000
-    (cons (ly:make-pitch 1 0 NATURAL) (rgb-color (/ 34 255) (/ 192 255) (/ 34 255))) ; bell 4 C5 #22c022
-    (cons (ly:make-pitch 0 6 FLAT) (rgb-color (/ 0 255) (/ 212 255) (/ 212 255))) ; bell 5 Bb4 #00d4d4
-    (cons (ly:make-pitch 0 5 NATURAL) (rgb-color (/ 32 255) (/ 80 255) (/ 255 255))) ; bell 6 A4 #2050ff
-    (cons (ly:make-pitch 0 4 NATURAL) (rgb-color (/ 224 255) (/ 0 255) (/ 224 255))) ; bell 7 G4 #e000e0
-    (cons (ly:make-pitch 0 3 NATURAL) (rgb-color (/ 139 255) (/ 0 255) (/ 0 255))) ; bell 8 F4 #8b0000
-    ))
-#(define (pitch-to-color pitch)
-   (let ((color (assoc pitch color-mapping equal?)))
-     (if color (cdr color))))
-
-#(define (color-notehead grob)
-   (pitch-to-color
-    (ly:event-property (event-cause grob) 'pitch)))
+% Bell colours: the cable colours of the bells, from the front page's BELL_IDENTITY,
+% as print colours (bell-colours.ily, next to this file).  They go by sounding MIDI note
+% (F4 = bell 1 .. F3 = bell 8), so the tune below sounds in the tower range: written
+% in the treble_8 clef and \transpose c c, it prints where it always did.
+\include "bell-colours.ily"
 
 \paper {
   #(set-paper-size "a4landscape")
@@ -42,9 +25,10 @@
 
 tune = {
   \override NoteHead.color = #color-notehead
-  \clef treble
+  \clef "treble_8"
   \key f \major
   \numericTimeSignature \time 4/4
+  \transpose c c, {
   % Rhythm from the printed sheet (C major, transposed up a fourth onto the bells):
   % each verse bar is quaver, quaver, minim, crotchet.  Play order A1 A2 B B A1 A2
   % (the chorus, B, is a repeat: printed once, played twice).
@@ -72,6 +56,7 @@ tune = {
     c''8 c''8 e''2 c''4 |
     <f' f''>1 |
   \bar "|."
+  }
 }
 
 \score {

@@ -347,8 +347,10 @@ def chime_bells(request):
         from backports.zoneinfo import ZoneInfo
 
     colours, _src = bell_map.colours()
+    cables = bell_map.cable_names()
     bells = [{"number": number, "midi": midi, "name": name,
-              "colour": colours[number], "usb_channel": bell_map.USB_MIDI_CHANNEL}
+              "colour": colours[number], "cable": cables[number],
+              "usb_channel": bell_map.USB_MIDI_CHANNEL}
              for number, midi, name in bell_map.BELLS]
     tz = ZoneInfo(C.DISPLAY_TZ_NAME)
     channels, seen = [], set()

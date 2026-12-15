@@ -203,57 +203,20 @@ def ly_pitch(n):
     return pc + ("'" * (octv - 3) if octv >= 3 else "," * (3 - octv))
 
 
-# Front-page list: changes/bells/static/js/bell_band.js  BELL_COLOURS
-# (blank.html / the bells page loads that file). Read from the file when it
-# is found; this copy is the fallback so the scripts still run offline.
-# Do not edit the numbers by hand — copy them from that file.
-BELL_COLOURS_FALLBACK = dict(bell_map.COLOURS_FALLBACK)
+# Notehead colours: the bell's identity (BELL_IDENTITY in
+# changes/bells/static/js/bell_band.js, with the same fallback offline) run
+# through the print rule in bell_colour.py.  Never edit colour numbers by hand.
 # LilyPond notename 0=C..6=B, alteration, octave 0 = C4-B4. MIDI 60 = C4.
 PC_LY = (
     (0, 'NATURAL'), (0, 'SHARP'), (1, 'NATURAL'), (2, 'FLAT'),
     (2, 'NATURAL'), (3, 'NATURAL'), (3, 'SHARP'), (4, 'NATURAL'),
     (5, 'FLAT'), (5, 'NATURAL'), (6, 'FLAT'), (6, 'NATURAL'),
 )
-_bell_colours_cache = None
 
 
-def bell_band_candidates():
-    out = []
-    envf = os.environ.get('SANDBELLS_BELL_BAND')
-    if envf:
-        out.append(Path(envf))
-    roots = []
-    for e in ('SANDBELLS', 'SANDBELLS_ROOT'):
-        if os.environ.get(e):
-            roots.append(Path(os.environ[e]))
-    # When this file lives in tools/chimes, parents[1] is the Sandbells root.
-    here = Path(__file__).resolve()
-    if here.parent.name == 'chimes' and here.parents[1].name:
-        roots.append(here.parents[1])
-    roots += [
-        Path('/workspace/chimes-work/Sandbells'),
-        Path.home() / 'Code' / 'Sandbells',
-        Path.home() / 'Sandbells',
-    ]
-    rel = Path('changes/bells/static/js/bell_band.js')
-    out.extend(r / rel for r in roots)
-    return out
-
-
-def parse_bell_colours(text):
-    m = re.search(r'BELL_COLOURS\s*=\s*\{([^}]*)\}', text)
-    if not m:
-        return None
-    found = {int(a): '#' + b.lower()
-             for a, b in re.findall(r'(\d+)\s*:\s*"#([0-9A-Fa-f]{6})"', m.group(1))}
-    if set(found) != set(range(1, 9)):
-        return None
-    return found
-
-
-def load_bell_colours():
-    """-> (bell_number -> '#rrggbb', source description)."""
-    return bell_map.colours()
+def load_print_colours():
+    """-> (bell_number -> '#rrggbb' for notes on white paper, source description)."""
+    return bell_map.print_colours()
 
 
 def ly_pitch_scheme(midi):
@@ -275,13 +238,14 @@ def colour_scheme_lines():
     and F3 (bell 8) cannot collapse to one pitch class, and a stale
     F5-F4 table cannot paint sounding F4 as bell 8.
     """
-    colours, src = load_bell_colours()
+    colours, src = load_print_colours()
+    cables = bell_map.cable_names()
     lines = []
     for number, midi, name in bell_map.BELLS:
         hx = colours[number]
         lines.append(
             f'    (cons {midi} {hex_rgb_scheme(hx)})'
-            f' ; bell {number} {name} {hx}'
+            f' ; bell {number} {name} {cables[number]} {hx}'
         )
     block = (
         '% Coloured by sounding MIDI note (not pitch class), so F4 (bell 1)\n'
@@ -305,8 +269,8 @@ def colour_scheme_lines():
 def colours_ily():
     block, src, _colours = colour_scheme_lines()
     header = (
-        '% Bell colours from the Sandbells front page,\n'
-        '% changes/bells/static/js/bell_band.js  BELL_COLOURS\n'
+        '% Bell colours: the cable colours of the Sandbells front page,\n'
+        '% BELL_IDENTITY in changes/bells/static/js/bell_band.js, darkened for paper\n'
         f'% (this copy: {src}).\n'
     )
     return header + block, src
@@ -316,13 +280,15 @@ def bell_colours_ily_text():
     """Stable text of tools/chimes/bell-colours.ily (no host-specific path)."""
     block, _src, _colours = colour_scheme_lines()
     header = (
-        '% bell-colours.ily -- Sandbells front-page colours for the 8 bells\n'
+        '% bell-colours.ily -- the 8 cable colours of the bells, as note head colours for paper\n'
         '%\n'
-        '% Source: changes/bells/static/js/bell_band.js  BELL_COLOURS\n'
-        '% (the front page, blank.html, loads that file).\n'
+        '% Source: changes/bells/static/js/bell_band.js  BELL_IDENTITY (name and hue\n'
+        '% of each bell; the front page draws the screen colour from it).  Here the\n'
+        '% same colour is darkened until it has bell_colour.PRINT_MIN_CONTRAST against\n'
+        '% white paper (bell_colour.print_hex), so yellow and grey stay readable.\n'
         '% Colour by sounding MIDI note, so F4 (bell 1) and F3 (bell 8)\n'
-        '% are different.  Do not edit the numbers by hand; copy them from\n'
-        '% that file, or regenerate with colours_ily / bell_colours_ily_text.\n'
+        '% are different.  Do not edit the numbers by hand: regenerate with\n'
+        '% zss2ly.bell_colours_ily_text() (tests_chimes_ly.py checks this file).\n'
         '%\n'
         '% In a tune, replace the old note-name x11-color block with:\n'
         '%   \\include "bell-colours.ily"\n'

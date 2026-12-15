@@ -163,27 +163,40 @@ class BellColoursIlyTests(TestCase):
     """
 
     def test_ily_uses_tower_midi_not_the_old_f5_pitch_map(self):
+        import re
+        from bells import bell_map
         ily = (TOOLS / "bell-colours.ily").read_text()
-        self.assertIn("bell 1 F4 #ff2020", ily)
-        self.assertIn("bell 8 F3 #8b0000", ily)
         self.assertNotIn("bell 1 F5", ily)
         self.assertNotIn("bell 8 F4", ily)
-        # MIDI lookup: 65 is F4 / bell 1 red, 53 is F3 / bell 8 dark red.
-        self.assertRegex(
-            ily,
-            r"\(cons 65 \(rgb-color \(/ 255 255\) \(/ 32 255\) \(/ 32 255\)\)\)"
-            r" ; bell 1 F4 #ff2020",
-        )
-        self.assertRegex(
-            ily,
-            r"\(cons 53 \(rgb-color \(/ 139 255\) \(/ 0 255\) \(/ 0 255\)\)\)"
-            r" ; bell 8 F3 #8b0000",
-        )
+        # MIDI lookup: each tower note's (cons note rgb) is that bell's print colour, by procedure.
+        prints = bell_map.print_colours()[0]
+        names = bell_map.cable_names()
+        for number, midi, name in bell_map.BELLS:
+            r, g, b = (int(prints[number][i:i + 2], 16) for i in (1, 3, 5))
+            self.assertIn(
+                "(cons %d (rgb-color (/ %d 255) (/ %d 255) (/ %d 255))) ; bell %d %s %s %s"
+                % (midi, r, g, b, number, name, names[number], prints[number]), ily)
+        self.assertEqual(len(re.findall(r"\(cons \d+ \(rgb-color", ily)), 8)
         self.assertIn("sandchime-color-by-midi", ily)
         self.assertIn("assv (sandchime-midi-of pitch)", ily)
         # The old map looked up ly:make-pitch with equal?; that is the bug.
         self.assertNotIn("ly:make-pitch", ily)
         self.assertNotIn("color-mapping", ily)
+
+    def test_the_noteheads_are_print_colours_not_the_screen_colours(self):
+        from bells import bell_colour, bell_map
+        ily = (TOOLS / "bell-colours.ily").read_text()
+        for number, identity in bell_map.identities()[0].items():
+            rgb = bell_colour.print_rgb(identity)
+            self.assertGreaterEqual(bell_colour.contrast_with_white(rgb), bell_colour.PRINT_MIN_CONTRAST)
+            self.assertIn(bell_colour.rgb_hex(rgb), ily)
+
+    def test_little_donkey_takes_its_colours_from_the_include(self):
+        text = (TOOLS / "tunes" / "ly" / "little-donkey.ly").read_text()
+        self.assertIn('\\include "bell-colours.ily"', text)
+        self.assertNotIn("rgb-color", text)
+        self.assertNotIn("ly:make-pitch", text)
+        self.assertIn('\\clef "treble_8"', text)      # sounds in the tower range, F4 .. F3
 
     def test_committed_ily_matches_the_generator(self):
         zss = load_ly2chime().zss2ly
@@ -466,10 +479,12 @@ class BellMapTests(TestCase):
 
     def test_colours_come_from_the_front_page(self):
         from bells import bell_map
+        from bells import bell_colour
         colours, src = bell_map.colours()
-        self.assertEqual(colours[1], "#ff2020")
         self.assertEqual(set(colours), set(range(1, 9)))
         self.assertIn("bell_band.js", src)
+        for number, identity in bell_map.identities()[0].items():
+            self.assertEqual(colours[number], bell_colour.screen_hex(identity))
 
     def test_sheet_folds_with_transpose_and_treble_eight(self):
         l2c = load_ly2chime()
@@ -499,7 +514,11 @@ class BellMappingPageTests(TestCase):
         self.assertContains(r, ">4<")
         self.assertContains(r, "tenor head")
         self.assertContains(r, 'class="swatch"')
-        self.assertContains(r, "#ff2020")
+        from bells import bell_map
+        for number, colour in bell_map.colours()[0].items():
+            self.assertContains(r, "background: %s" % colour)
+        for name in bell_map.cable_names().values():
+            self.assertContains(r, "<td>%s</td>" % name)
 
     def test_the_menu_has_the_page_next_to_chimes(self):
         r = self.client.get(reverse("chimes"))

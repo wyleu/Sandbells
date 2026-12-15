@@ -11,9 +11,12 @@ Output: `OUT/<slug>/` (tune.json, score.pdf, tune.midi, notemap.json,
 pages/page-NNN.png, overlay/ with --overlay) and `OUT/<slug>.chime.zip`.
 On sandbells: `manage.py chime_load <slug>.chime.zip`.
 
-* A tune colours its note heads by including `bell-colours.ily` (the same
-  eight colours as the front page, `BELL_COLOURS` in
-  `changes/bells/static/js/bell_band.js`, by bell number so F5 and F4 differ).
+* A tune colours its note heads by including `bell-colours.ily` (the eight cable
+  colours: `BELL_IDENTITY` in `changes/bells/static/js/bell_band.js` gives each bell a
+  name and hue, and `changes/bells/bell_colour.py` works the colour out; here the
+  print version, darkened until it has 3:1 contrast with white paper; by sounding
+  note so F4 and F3 differ).  Regenerate it with `zss2ly.bell_colours_ily_text()`;
+  never edit the numbers.
   `chime-build` adds this folder to LilyPond's include path.  The copies in
   `tunes/ly/` also have a `bell-colours.ily` symlink, so Frescobaldi finds
   the include when you open a tune from that folder.
