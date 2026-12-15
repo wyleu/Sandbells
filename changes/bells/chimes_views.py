@@ -7,14 +7,15 @@ from pathlib import Path
 
 from django.contrib.admin.views.decorators import staff_member_required
 
-from django.http import FileResponse, Http404, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.contrib import messages
+from django.http import FileResponse, Http404, HttpResponseNotAllowed, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.cache import patch_cache_control
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from bells import bell_map
+from bells import bell_map, channel_mapping
 from bells import chime_player, chime_ringing, chime_styles
 from bells import chimes as chime_files
 from bells.controls import client_ip, is_local
@@ -220,6 +221,8 @@ def chime_ly_version(request, slug, pk):
 NOTEMAP_CACHE_SECONDS = chime_files.IMAGE_CACHE_SECONDS   # ?v= changes with the file
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
+HTTP_OK = 200
+HTTP_CONFLICT = 409
 HTTP_NOT_FOUND = 404
 HTTP_UNAVAILABLE = 503
 
@@ -334,17 +337,9 @@ def chime_player_state(request):
     return JsonResponse(state)
 
 
-def chime_bells(request):
-    """/chimes/bells/ -- the 8 bells and the live tower channel map.  Read-only."""
-    from django.utils import timezone
-
+def _bells_page(request, state, status=HTTP_OK):
+    """The Bells page: the bell table, and the channel mapping form for state."""
     from events import constants as C
-    from events.models import ChannelMap
-
-    try:
-        from zoneinfo import ZoneInfo
-    except ImportError:                    # pragma: no cover
-        from backports.zoneinfo import ZoneInfo
 
     colours, _src = bell_map.colours()
     cables = bell_map.cable_names()
@@ -352,23 +347,38 @@ def chime_bells(request):
               "colour": colours[number], "cable": cables[number],
               "usb_channel": bell_map.USB_MIDI_CHANNEL}
              for number, midi, name in bell_map.BELLS]
-    tz = ZoneInfo(C.DISPLAY_TZ_NAME)
-    channels, seen = [], set()
-    for m in ChannelMap.objects.all().order_by("src", "ch", "-valid_from"):
-        key = (m.src, m.ch)
-        if key in seen:
-            continue
-        seen.add(key)
-        when = timezone.localtime(m.valid_from, tz) if m.valid_from else None
-        channels.append({
-            "src": m.src, "ch": m.ch, "bell": m.bell,
-            "valid_from": when.strftime("%-d %b %Y, %H:%M") if when else "",
-            "note": m.note,
-        })
     return render(request, "bells/bell_map.html", {
-        "bells": bells, "channels": channels,
+        "bells": bells,
+        "rows": channel_mapping.rows(state),
+        "bell_choices": channel_mapping.bell_choices(),
+        "head_choices": channel_mapping.head_choices(),
+        "bell_data": channel_mapping.bell_data(),
+        "version": state.version,
+        "version_field": channel_mapping.VERSION_FIELD,
+        "shared": state.shared,
         "range_label": bell_map.range_label(),
         "usb_channel": bell_map.USB_MIDI_CHANNEL,
         "tz_name": C.DISPLAY_TZ_NAME,
-    })
+    }, status=status)
 
+
+def chime_bells(request):
+    """/chimes/bells/ -- the 8 bells, and the channel mapping: which bell (and head) is on
+    each concentrator channel.  POST saves it (channel_mapping.save)."""
+    if request.method not in ("GET", "HEAD", "POST"):
+        return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
+    if request.method != "POST":
+        return _bells_page(request, channel_mapping.current())
+    refused = _local_only(request)
+    if refused:
+        return refused
+    try:
+        changed = channel_mapping.save(request.POST)
+    except channel_mapping.StaleError as e:
+        messages.error(request, str(e))
+        return _bells_page(request, channel_mapping.current(), status=HTTP_CONFLICT)
+    except channel_mapping.MappingError as e:
+        messages.error(request, "Nothing was saved. %s" % e)
+        return _bells_page(request, channel_mapping.current(), status=HTTP_BAD_REQUEST)
+    messages.success(request, "Saved." if changed else "Saved. Nothing had changed.")
+    return redirect("chime_bells")

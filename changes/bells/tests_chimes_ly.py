@@ -496,7 +496,7 @@ class BellMapTests(TestCase):
 
 
 class BellMappingPageTests(TestCase):
-    def test_the_page_lists_the_eight_bells_and_the_tower_channels(self):
+    def test_the_page_lists_the_eight_bells_and_the_channel_form(self):
         from datetime import datetime, timezone
         from events.models import ChannelMap
         ChannelMap.objects.create(src="sandswing", ch=4, bell=8,
@@ -510,9 +510,8 @@ class BellMappingPageTests(TestCase):
         self.assertContains(r, "65")
         self.assertContains(r, "53")
         self.assertContains(r, "USB MIDI channel")
-        self.assertContains(r, "Tower channel")
-        self.assertContains(r, ">4<")
-        self.assertContains(r, "tenor head")
+        self.assertContains(r, "Which bell is on which channel")
+        self.assertContains(r, 'name="bell-4"')
         self.assertContains(r, 'class="swatch"')
         from bells import bell_map
         for number, colour in bell_map.colours()[0].items():

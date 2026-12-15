@@ -1,5 +1,5 @@
 {% extends "events/base.html" %}
-{% load events_live %}
+{% load events_live static %}
 {% block title %}Bell mapping — Sandbells{% endblock %}
 {% block menu %}{% top_menu current="bells-map" %}{% endblock %}
 {% block head %}
@@ -16,6 +16,19 @@
                       border-radius: 0.25em; vertical-align: -0.2em;
                       margin-right: 0.45em; border: 1px solid #000; }
   .bell-map .empty { font-size: 1.25rem; opacity: 0.75; }
+  .bell-map .map-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem 1.2rem;
+                       padding: 0.7rem 0.8rem; border-bottom: 1px solid #333; font-size: 1.5rem; }
+  .bell-map .chan { min-width: 9rem; font-weight: bold; }
+  .bell-map .swatch.big { width: 2.6rem; height: 2.6rem; margin: 0; border: 2px solid #ccc; }
+  .bell-map .cable { min-width: 5.5rem; }
+  .bell-map select { font-size: 1.5rem; padding: 0.5rem 0.6rem; margin-left: 0.4rem; }
+  .bell-map .savebtn { font-size: 1.8rem; padding: 0.8rem 3rem; margin-top: 1rem; border-radius: 0.6rem;
+                       border: 2px solid #4caf50; background: #1f4a2a; color: #fff; cursor: pointer; }
+  .bell-map .msg { font-size: 1.4rem; padding: 0.6rem 1rem; border-radius: 0.5rem; margin: 0.6rem 0; }
+  .bell-map .msg.success { background: #1f3d24; }
+  .bell-map .msg.error { background: #4a1f1f; }
+  .bell-map .warn { font-size: 1.2rem; padding: 0.5rem 1rem; border-left: 0.4rem solid #fc6; background: #2a2412; }
+  .bell-map .swap-note { font-size: 1.3rem; min-height: 1.6rem; color: #fc6; }
   .bell-map .note { font-size: 1.1rem; opacity: 0.75; margin-top: 0.8rem; }
 </style>
 {% endblock %}
@@ -51,34 +64,36 @@
     </tbody>
   </table>
 
-  <h2>Tower channels</h2>
-  <p class="lead">Which tower channel is wired to which bell. This is set in the admin; it is not the USB MIDI channel.</p>
-  {% if channels %}
-  <table>
-    <thead>
-      <tr>
-        <th>Source</th>
-        <th class="num">Tower channel</th>
-        <th class="num">Bell</th>
-        <th>From</th>
-        <th>Note</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for c in channels %}
-      <tr>
-        <td>{{ c.src }}</td>
-        <td class="num">{{ c.ch }}</td>
-        <td class="num">{% if c.bell %}{{ c.bell }}{% else %}unmapped{% endif %}</td>
-        <td>{{ c.valid_from }}</td>
-        <td>{{ c.note }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p class="note">Times are {{ tz_name }}.</p>
-  {% else %}
-  <p class="empty">No tower channels are mapped yet.</p>
-  {% endif %}
+  <h2>Which bell is on which channel</h2>
+  <p class="lead">Each row is one socket on the concentrator. Pick the bell its cable goes to and the head
+    plugged in. Pick a bell or head that another row has and the two rows swap. Then press Save.</p>
+  <p class="warn">The notes sent to the Zynthian still follow the concentrator's channel, set in sandswing, so
+    saving here does not change which pitch plays yet.</p>
+  {% for m in messages %}<p class="msg {{ m.tags }}">{{ m }}</p>{% endfor %}
+  {% if shared %}<p class="msg error">{% for label, ch in shared %}Head {{ label }} is also recorded in channel {{ ch }}. Saving will make it not plugged in. {% endfor %}</p>{% endif %}
+  <form method="post" id="channel-map-form" action="{% url 'chime_bells' %}">{% csrf_token %}
+    <input type="hidden" name="{{ version_field }}" value="{{ version }}">
+    {% for r in rows %}
+    <div class="map-row">
+      <span class="chan">Channel {{ r.ch }}</span>
+      <span class="swatch big" style="background: {% if r.colour %}{{ r.colour }}{% else %}transparent{% endif %}"></span>
+      <span class="cable">{% if r.cable %}{{ r.cable }}{% else %}no bell{% endif %}</span>
+      <label>Bell
+        <select class="bell-pick" name="{{ r.bell_field }}">
+          {% for value, text in bell_choices %}<option value="{{ value }}"{% if value == r.bell %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        </select></label>
+      <label>Head
+        <select class="head-pick" name="{{ r.head_field }}">
+          {% for value, text in head_choices %}<option value="{{ value }}"{% if value == r.head %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        </select></label>
+    </div>
+    {% endfor %}
+    <p id="swap-note" class="swap-note"></p>
+    <button class="savebtn" type="submit">Save</button>
+  </form>
+  {{ bell_data|json_script:"bell-data" }}
+  <script src="{% static 'js/channel_map.js' %}"></script>
+  <p class="note">Older mappings are kept; strokes are shown with the mapping that applied at the time.
+    Times are {{ tz_name }}.</p>
 </div>
 {% endblock %}
