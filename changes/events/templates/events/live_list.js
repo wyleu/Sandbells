@@ -22,6 +22,8 @@
   var offset = 0;           // server clock - this clock (ms)
   var fails = 0, lastOk = null, delay = cfg.poll, timer = null;
   var beat = window.Beat ? window.Beat.createBeat() : null;   // beat.js, inlined first
+  var coloursEl = document.getElementById("bell-colours");   // bell -> screen colour (bell_band.js)
+  var bellColours = coloursEl ? JSON.parse(coloursEl.textContent) : null;
 
   function el(id) { return document.getElementById(id); }
 
@@ -58,6 +60,8 @@
       mark.style.left = (hit.pos * PERCENT).toFixed(1) + "%";
       mark.title = "beat " + Math.round(hit.beat) + " ms, this gap " + e.interval_ms + " ms";
       bt.appendChild(mark);
+      // the bell that rang gives the mark and bar their colour (stroke_colours.js)
+      if (window.StrokeColours) window.StrokeColours.paint(mark, bar, e.bell, bellColours);
     }
     cell(tr, e.interval_ms === null ? "—" : gapMs(e.interval_ms), "iv");
     var q = cell(tr, null, "");

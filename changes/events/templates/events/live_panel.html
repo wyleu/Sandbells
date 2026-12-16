@@ -47,6 +47,14 @@
                           background: rgba(255, 204, 51, 0.28); }
   #live-table .beat-mark { position: absolute; top: 8%; bottom: 8%; width: 6px;
                            margin-left: -3px; border-radius: 3px; background: #fc3; }
+  /* Each mark and bar takes the colour of the bell that rang (stroke_colours.js).
+   * A stroke with no known bell: hollow, dashed, no fill, so it is not taken
+   * for bell 8's solid grey.  The gold above shows only if no colour arrives. */
+  #live-table .beat-bar { opacity: 0.45; }
+  #live-table .beat-mark.unknown { background: transparent; box-sizing: border-box;
+                                   border: 2px dashed #ddd; width: 10px; margin-left: -5px; }
+  #live-table .beat-bar.unknown { background: transparent; opacity: 1; box-sizing: border-box;
+                                  border-top: 2px dashed #999; border-bottom: 2px dashed #999; }
   #live-table thead th { font-size: 0.95rem; font-weight: normal; color: #998;
                          text-align: left; padding: 0 0.5rem 0.15rem 0;
                          border-bottom: 1px solid #333; white-space: nowrap; }
@@ -190,8 +198,10 @@
   </table>
 </aside>
 {% if ring %}{{ ring.data|json_script:"ring-data" }}{% endif %}
+{{ bell_colours|json_script:"bell-colours" }}
 <script>
 {% include "events/beat.js" %}
+{% include "events/stroke_colours.js" %}
 {% include "events/live_list.js" %}
 {% if not ring %}
 {% include "events/clock.js" %}

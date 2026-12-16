@@ -12,8 +12,11 @@ register = template.Library()
 @register.inclusion_tag("events/live_panel.html")
 def live_panel(ring=None):
     """ring (views.ring_page): that ring's strokes, drawn once, no polling."""
+    from bells import bell_map      # here: bells imports events
+    colours, _src = bell_map.colours()   # bell -> screen colour, from BELL_IDENTITY in bell_band.js
     return {
         "ring": ring,
+        "bell_colours": {str(n): c for n, c in colours.items()},
         "since_url": reverse("events:api_since"),
         "link_url": reverse("events:api_link"),
         "link_poll_ms": C.LINK_POLL_MS,
