@@ -512,12 +512,13 @@ class BellMappingPageTests(TestCase):
         self.assertContains(r, "USB MIDI channel")
         self.assertContains(r, "Which bell is on which channel")
         self.assertContains(r, 'name="bell-4"')
-        self.assertContains(r, 'class="swatch"')
+        self.assertContains(r, 'class="swatch big"')
         from bells import bell_map
         for number, colour in bell_map.colours()[0].items():
             self.assertContains(r, "background: %s" % colour)
+        # the cable names are in the channel rows and the bell pickers now (no table at the top)
         for name in bell_map.cable_names().values():
-            self.assertContains(r, "<td>%s</td>" % name)
+            self.assertContains(r, name)
 
     def test_the_menu_has_the_page_next_to_chimes(self):
         r = self.client.get(reverse("chimes"))

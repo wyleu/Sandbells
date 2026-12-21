@@ -9,12 +9,30 @@ SANDBELLS
     <div id="clock-wrap">
       {% include "bells/svg_data.html" %}
     </div>
-    <div id="bell-circle" data-feed-url="{{ feed.url }}" data-feed-poll-ms="{{ feed.poll_ms }}" data-feed-limit="{{ feed.limit }}" data-feed-timeout-ms="{{ feed.timeout_ms }}" data-strike-gap-ms="{{ feed.strike_gap_ms }}"></div>
+    <div id="bell-sound" class="bell-sound" data-url="{% url 'chime_bells_sound' %}">
+      <div id="bell-display" class="bell-display">
+        <div id="bell-circle" data-feed-url="{{ feed.url }}" data-feed-poll-ms="{{ feed.poll_ms }}" data-feed-limit="{{ feed.limit }}" data-feed-timeout-ms="{{ feed.timeout_ms }}" data-strike-gap-ms="{{ feed.strike_gap_ms }}"></div>
+        <button type="button" id="home-mute" class="home-mute{% if sound.mute %} is-muted{% endif %}"
+                aria-pressed="{% if sound.mute %}true{% else %}false{% endif %}"
+                aria-label="{% if sound.mute %}Unmute sound{% else %}Mute sound{% endif %}"
+                title="{% if sound.mute %}Unmute sound{% else %}Mute sound{% endif %}"><svg class="home-mute-icon icon-sound-on" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M6 24h12L34 10v44L18 40H6z" fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M42 22a14 14 0 0 1 0 20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M49 14a25 25 0 0 1 0 36" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg><svg class="home-mute-icon icon-sound-off" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M6 24h12L34 10v44L18 40H6z" fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M42 22a14 14 0 0 1 0 20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M49 14a25 25 0 0 1 0 36" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M8 8l48 48" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/></svg></button>
+      </div>
+      <div class="home-vol">
+        <label class="home-vol-label" for="home-vol-range">Vol</label>
+        <input class="home-vol-range" id="home-vol-range" type="range" min="0" max="100" step="1"
+               orient="vertical" aria-label="Zynthian volume, 0 to 100 percent"
+               value="{% if sound.available %}{{ sound.percent }}{% else %}{{ sound_default_percent }}{% endif %}">
+        <output class="home-vol-pct" id="home-vol-pct" for="home-vol-range">{% if sound.available %}{{ sound.percent }}{% else %}{{ sound_default_percent }}{% endif %}%</output>
+      </div>
+      <span class="home-sound-state" id="home-sound-state" aria-live="polite"></span>
+      <input type="hidden" id="home-sound-csrf" value="{{ csrf_token }}">
+    </div>
     <a id="home-chimes" class="home_menu_item" href="{% url 'chimes' %}" target="_top"
        onclick="sessionStorage.setItem('sandbellsReturn', '/')"><span class="frontpage_td_select_first_char shadow">C</span><span class="frontpage_td_select_other_char shadow">himes</span></a>
   </div>
   {% include "bells/iframe.html" %}
   {% include "bells/changes.html" %}
+<script src="{% static 'js/home_sound.js' %}?v={{ git_hash }}"></script>
 {% endblock display %}
 
 

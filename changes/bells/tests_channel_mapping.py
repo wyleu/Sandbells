@@ -93,7 +93,7 @@ class PageTests(MappingBase):
     def test_the_selected_choices_are_the_recorded_ones(self):
         body = self.client.get(self.url).content.decode()
         first_row = body.split('class="map-row"')[1].split("</div>")[0]
-        self.assertIn('<option value="8" selected>', first_row)
+        self.assertIn('<option value="8" selected', first_row)
         self.assertIn('<option value="11" selected>', first_row)
 
     def test_the_page_explains_pico_nvm_push(self):
@@ -244,12 +244,12 @@ class SaveTests(MappingBase):
         self.post(self.form(head4="11"))
         self.assertEqual([h["label"] for h in capture.lookup(4)["heads"]], ["11"])
 
-    def test_the_concentrator_hook_is_called_once_with_the_saved_map_only_when_a_bell_moved(self):
+    def test_every_save_pushes_the_map_even_when_no_bell_moved(self):
         with mock.patch("bells.channel_mapping.push_map_to_concentrator") as push:
             self.post(self.form(head4="13"))                       # a head moved, no bell did
-            push.assert_not_called()
+            push.assert_called_once()
             self.post(self.form(bell1=str(TREBLE)))
-        push.assert_called_once()
+        self.assertEqual(push.call_count, 2)
         pushed = push.call_args[0][0]
         self.assertEqual((pushed[FIRST_CH], pushed[SECOND_CH], pushed[THIRD_CH]), (TREBLE, TENOR, SECOND_BELL))
         self.assertEqual(set(pushed), set(CM.CHANNELS))
@@ -356,3 +356,89 @@ class ResolveSwapsTests(TestCase):
         self.assertEqual(CM.resolve_swaps(both, old), both)
         with self.assertRaises(CM.MappingError):
             CM.validate(both, "bell", "Bell")
+
+
+class BellsPageLayoutTests(MappingBase):
+    """The Bells page without its old top table: bell details in the channel rows, colours in
+    the bell pickers, two columns of four channels, and Save always pushing the map."""
+
+    def rows_in(self, body):
+        import re
+        return re.findall(r'<div class="map-row">(.*?)\n    </div>', body, re.S)
+
+    def test_the_top_information_table_is_gone(self):
+        body = self.client.get(self.url).content.decode()
+        self.assertNotIn("<table", body)
+        self.assertNotIn("The eight bells, from 1 (treble)", body)
+        self.assertIn("Which bell is on which channel", body)
+
+    def test_each_row_shows_its_bells_cable_note_and_midi_note(self):
+        cables = bell_map.cable_names()
+        rows = self.rows_in(self.client.get(self.url).content.decode())
+        self.assertEqual(len(rows), len(CM.CHANNELS))
+        self.assertIn('class="cable">%s<' % cables[TENOR], rows[0])
+        self.assertIn('class="pitch">F3, MIDI 53<', rows[0])
+        self.assertIn('class="cable">%s<' % cables[TREBLE], rows[1])
+        self.assertIn('class="pitch">F4, MIDI 65<', rows[1])
+        self.assertIn('class="pitch"><', rows[3])                 # channel 4: no bell, no note
+
+    def test_the_script_gets_every_bells_note_and_midi_note_to_follow_the_picker(self):
+        import json, re
+        body = self.client.get(self.url).content.decode()
+        data = json.loads(re.search(r'<script id="bell-data" type="application/json">(.*?)<\/script>', body, re.S).group(1))
+        for number, midi, name in bell_map.BELLS:
+            self.assertEqual((data[str(number)]["note"], data[str(number)]["midi"]), (name, midi))
+            self.assertIn(data[str(number)]["ink"], ("#000000", "#ffffff"))
+
+    def test_the_bell_pickers_show_the_bell_colours(self):
+        colours, _src = bell_map.colours()
+        rows = self.rows_in(self.client.get(self.url).content.decode())
+        for row in rows:
+            picker = row.split('select class="bell-pick"')[1].split("</select>")[0]
+            for number, _midi, _name in bell_map.BELLS:
+                self.assertRegex(picker, r'<option value="%d"[^>]*style="background: %s; color: #(000000|ffffff)"'
+                                 % (number, colours[number]))
+        # the closed picker of channel 1 (tenor) carries the tenor's colour
+        self.assertIn('style="background: %s; color: #000000"' % colours[TENOR],
+                      rows[0].split('select class="bell-pick"')[1].split(">")[0])
+
+    def test_text_on_each_bell_colour_is_readable(self):
+        def lum(h):
+            h = h.lstrip("#")
+            rgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            rgb = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in rgb]
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        colours, _src = bell_map.colours()
+        for number, colour in colours.items():
+            ink = CM.ink_for(colour)
+            a, b = sorted((lum(colour), lum(ink)), reverse=True)
+            self.assertGreaterEqual((a + 0.05) / (b + 0.05), 4.5, "bell %d" % number)
+
+    def test_channels_are_in_two_columns_of_four(self):
+        import re
+        body = self.client.get(self.url).content.decode()
+        left = body.split('class="map-col map-col-left"')[1].split('class="map-col map-col-right"')[0]
+        right = body.split('class="map-col map-col-right"')[1].split('id="swap-note"')[0]
+        self.assertEqual(re.findall(r'Channel (\d)</span>', left), ["1", "2", "3", "4"])
+        self.assertEqual(re.findall(r'Channel (\d)</span>', right), ["5", "6", "7", "8"])
+        self.assertEqual(body.count('class="map-cols"'), 1)
+        self.assertIn("grid-template-columns: 1fr 1fr", body)
+        self.assertIn("@media (max-width: 80rem)", body)
+
+    def test_save_with_nothing_changed_still_pushes_the_saved_map(self):
+        with mock.patch("bells.channel_mapping.push_map_to_concentrator", return_value=(True, None)) as push:
+            r = self.post(self.form(), follow=True)
+        self.assertContains(r, "Saved. Nothing had changed.")
+        push.assert_called_once()
+        bells, delays = push.call_args[0]
+        self.assertEqual((bells[FIRST_CH], bells[SECOND_CH], bells[THIRD_CH]), (TENOR, TREBLE, SECOND_BELL))
+        self.assertEqual(set(delays), set(CM.CHANNELS))
+
+    def test_a_refused_save_pushes_nothing(self):
+        with mock.patch("bells.channel_mapping.push_map_to_concentrator") as push:
+            data = self.form()
+            data[CM.VERSION_FIELD] = "stale"
+            self.assertEqual(self.post(data).status_code, 409)
+            bad = self.form(bell1=str(TREBLE), bell2=str(TREBLE), bell3=str(TREBLE))
+            self.assertEqual(self.post(bad).status_code, 400)
+        push.assert_not_called()

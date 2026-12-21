@@ -41,7 +41,12 @@ from bells.app_settings import display_settings
 from bells.compose import compose_directed_legs, pick_random_leg_patterns, menu_patterns
 from bells.status_schema import wrap_document, from_serial_heartbeat
 from events import constants as EVENTS
+from bells import midi_vol
 
+HOME_SOUND_DEFAULT_VOLUME = 100   # sandswing midi_ports.MIDI_VOLUME_DEFAULT (shown before the Pico reports)
+
+
+@ensure_csrf_cookie
 def home(request, number=6):
     # Render the iframe container
     context = {}
@@ -92,6 +97,10 @@ def home(request, number=6):
         "timeout_ms": EVENTS.LIVE_FETCH_TIMEOUT_MS,
         "strike_gap_ms": EVENTS.BELL_STRIKE_GAP_MS,   # strokes in one answer start this far apart
     }
+
+    # the Mute / Unmute button and volume slider beside the bell display (js/home_sound.js)
+    context["sound"] = midi_vol.pico_state()
+    context["sound_default_percent"] = midi_vol.midi_to_percent(HOME_SOUND_DEFAULT_VOLUME)
 
     return render(request, 'bells/home.html', context)
 

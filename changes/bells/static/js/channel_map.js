@@ -1,5 +1,6 @@
 /* channel_map.js -- the Bells page's channel mapping form: picking a bell or head that another row
- * already has swaps the two rows, and a row's colour swatch follows its bell.  The view does the
+ * already has swaps the two rows, and a row's colour swatch, cable name, note, MIDI note
+ * and the colour of its bell picker follow its bell.  The view does the
  * same swap again if this does not run (bells/channel_mapping.py resolve_swaps).
  * applyPick is plain, so js_tests/channel_map.test.js runs it under node. */
 (function (global) {
@@ -33,9 +34,14 @@
       var bell = row.querySelector("select.bell-pick").value;
       var swatch = row.querySelector(".swatch");
       var cable = row.querySelector(".cable");
+      var pitch = row.querySelector(".pitch");
+      var sel = row.querySelector("select.bell-pick");
       var d = data[bell];
       swatch.style.background = d ? d.colour : "transparent";
       cable.textContent = d ? d.cable : "no bell";
+      if (pitch) pitch.textContent = d ? d.note + ", MIDI " + d.midi : "";
+      sel.style.background = d ? d.colour : "";
+      sel.style.color = d ? d.ink : "";
     }
 
     function remember(kind) {

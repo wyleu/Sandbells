@@ -338,18 +338,12 @@ def chime_player_state(request):
 
 
 def _bells_page(request, state, status=HTTP_OK):
-    """The Bells page: the bell table, and the channel mapping form for state."""
+    """The Bells page: the Zynthian sound bar, and the channel mapping form for state
+    (each row shows its bell's cable colour, note and MIDI note)."""
     from events import constants as C
 
-    colours, _src = bell_map.colours()
-    cables = bell_map.cable_names()
-    bells = [{"number": number, "midi": midi, "name": name,
-              "colour": colours[number], "cable": cables[number],
-              "usb_channel": bell_map.USB_MIDI_CHANNEL}
-             for number, midi, name in bell_map.BELLS]
     pico = channel_mapping.pico_readback(state)
     return render(request, "bells/bell_map.html", {
-        "bells": bells,
         "rows": channel_mapping.rows(state, pico=pico),
         "bell_choices": channel_mapping.bell_choices(),
         "head_choices": channel_mapping.head_choices(),
@@ -361,7 +355,8 @@ def _bells_page(request, state, status=HTTP_OK):
         "version": state.version,
         "version_field": channel_mapping.VERSION_FIELD,
         "shared": state.shared,
-        "range_label": bell_map.range_label(),
+        "treble_note": bell_map.NAMES[channel_mapping.BELLS[0]],
+        "tenor_note": bell_map.NAMES[channel_mapping.BELLS[-1]],
         "usb_channel": bell_map.USB_MIDI_CHANNEL,
         "tz_name": C.DISPLAY_TZ_NAME,
         "sound": midi_vol.pico_state(),

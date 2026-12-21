@@ -263,19 +263,44 @@ def save(post):
             if (head.channel, head.bell) != (ch, bell):
                 head.channel, head.bell = ch, bell
                 head.save(update_fields=["channel", "bell", "changed_at"])
-    if changed:
-        push_map_to_concentrator(dict(bells), dict(delays))
+    # Every Save pushes the map, even when nothing changed here: the Pico may have been
+    # restarted, reflashed or missed an earlier push, and Save is how it is put right.
+    push_map_to_concentrator(dict(bells), dict(delays))
     return changed
 
 
+CONTRAST_MID = 0.179          # relative luminance where black and white text contrast equally
+INK_DARK = "#000000"
+INK_LIGHT = "#ffffff"
+
+
+def _linear(channel):
+    c = channel / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def ink_for(colour):
+    """Black or white text, whichever reads better on the background colour '#rrggbb'."""
+    h = (colour or "").lstrip("#")
+    if len(h) != 6:
+        return ""
+    r, g, b = (_linear(int(h[i:i + 2], 16)) for i in (0, 2, 4))
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return INK_DARK if lum > CONTRAST_MID else INK_LIGHT
+
+
 def bell_choices():
-    """The bell picker's choices: (value, text) for none and each bell."""
+    """The bell picker's choices, one dict each for none and each bell:
+    value, text, and the bell's colour and a readable ink for it (the dropdown shows the colours)."""
     cables = bell_map.cable_names()
-    out = [(NO_PICK, "no bell")]
-    for number, _midi, name in bell_map.BELLS:
+    colours, _src = bell_map.colours()
+    out = [{"value": NO_PICK, "text": "no bell", "colour": "", "ink": ""}]
+    for number, midi, name in bell_map.BELLS:
         place = BELL_PLACES.get(number)
-        text = "%d  %s  (%s)" % (number, cables[number], name)
-        out.append((str(number), "%s  %s" % (text, place) if place else text))
+        text = "%d  %s  %s  MIDI %d" % (number, cables[number], name, midi)
+        colour = colours.get(number, "")
+        out.append({"value": str(number), "text": "%s  %s" % (text, place) if place else text,
+                    "colour": colour, "ink": ink_for(colour)})
     return out
 
 
@@ -293,10 +318,13 @@ def rows(state, pico=None):
     for ch in CHANNELS:
         bell = state.bells[ch] if state.bells[ch] in BELLS else None
         p = per_ch.get(ch)
+        colour = colours.get(bell, "")
         out.append({"ch": ch, "bell": "" if bell is None else str(bell),
                     "head": state.heads[ch] or NO_PICK,
                     "delay_ms": int(state.delays.get(ch, 0)),
-                    "colour": colours.get(bell, ""), "cable": cables.get(bell, ""),
+                    "colour": colour, "ink": ink_for(colour), "cable": cables.get(bell, ""),
+                    "note": bell_map.NAMES.get(bell, ""),
+                    "midi": "" if bell is None else str(bell_map.BELL_TO_MIDI[bell]),
                     "bell_field": BELL_FIELD % ch, "head_field": HEAD_FIELD % ch,
                     "delay_field": DELAY_FIELD % ch,
                     "pico_bm": p["bm"] if p else None,
@@ -309,4 +337,5 @@ def bell_data():
     """For the page's script: each bell's colour and cable, so a row's swatch follows its picker."""
     colours, _src = bell_map.colours()
     cables = bell_map.cable_names()
-    return {str(n): {"colour": colours[n], "cable": cables[n]} for n in BELLS}
+    return {str(n): {"colour": colours[n], "ink": ink_for(colours[n]), "cable": cables[n],
+                     "note": bell_map.NAMES[n], "midi": bell_map.BELL_TO_MIDI[n]} for n in BELLS}

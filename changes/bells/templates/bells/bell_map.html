@@ -4,24 +4,31 @@
 {% block menu %}{% top_menu current="bells-map" %}{% endblock %}
 {% block head %}
 <style>
-  .bell-map { max-width: 52rem; }
+  .bell-map { max-width: 110rem; }
   .bell-map h1 { font-size: 2.2rem; margin: 0.4rem 0 0.3rem; }
   .bell-map .lead { font-size: 1.25rem; margin: 0 0 1.2rem; line-height: 1.4; }
   .bell-map h2 { font-size: 1.7rem; margin: 1.6rem 0 0.6rem; }
-  .bell-map table { width: 100%; font-size: 1.45rem; }
-  .bell-map th, .bell-map td { padding: 0.45rem 0.7rem; border-bottom: 1px solid #333; }
-  .bell-map th { font-size: 1.1rem; }
-  .bell-map .num { text-align: right; font-variant-numeric: tabular-nums; }
   .bell-map .swatch { display: inline-block; width: 1.3em; height: 1.3em;
                       border-radius: 0.25em; vertical-align: -0.2em;
                       margin-right: 0.45em; border: 1px solid #000; }
   .bell-map .empty { font-size: 1.25rem; opacity: 0.75; }
-  .bell-map .map-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem 1.2rem;
-                       padding: 0.7rem 0.8rem; border-bottom: 1px solid #333; font-size: 1.5rem; }
-  .bell-map .chan { min-width: 9rem; font-weight: bold; }
+  /* two columns of four channels, like the concentrator's sockets: 1-4 left, 5-8 right */
+  .bell-map .map-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.6rem; }
+  .bell-map .map-col { min-width: 0; border: 2px solid #444; border-radius: 0.6rem; padding: 0.2rem 0.4rem; }
+  .bell-map .map-col h3 { font-size: 1.3rem; margin: 0.4rem 0.4rem 0.2rem; opacity: 0.85; }
+  @media (max-width: 80rem) { .bell-map .map-cols { grid-template-columns: 1fr; gap: 1rem 0; } }
+  .bell-map .map-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.9rem;
+                       padding: 0.7rem 0.5rem; border-bottom: 1px solid #333; font-size: 1.5rem; }
+  .bell-map .map-col .map-row:last-child { border-bottom: none; }
+  .bell-map .chan { min-width: 7.5rem; font-weight: bold; }
   .bell-map .swatch.big { width: 2.6rem; height: 2.6rem; margin: 0; border: 2px solid #ccc; }
-  .bell-map .cable { min-width: 5.5rem; }
+  .bell-map .bell-info { display: inline-flex; flex-direction: column; min-width: 9.5rem; line-height: 1.2; }
+  .bell-map .cable { font-weight: bold; }
+  .bell-map .pitch { font-size: 1.2rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bell-map select { font-size: 1.5rem; padding: 0.5rem 0.6rem; margin-left: 0.4rem; }
+  .bell-map select.bell-pick { font-weight: bold; border: 3px solid #888; border-radius: 0.4rem; min-width: 15rem; }
+  .bell-map select.bell-pick option { font-weight: bold; padding: 0.3rem 0.5rem; }
+  .bell-map select.bell-pick option.no-bell { background: #ffffff; color: #000000; font-weight: normal; }
   .bell-map .delay-wrap { display: inline-flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
   .bell-map .delay-range { width: 11rem; height: 2rem; vertical-align: middle; cursor: pointer; }
   .bell-map .delay-num { font-size: 1.5rem; padding: 0.4rem 0.5rem; width: 5.5rem; text-align: right;
@@ -54,35 +61,6 @@
 {% block main %}
 <div class="bell-map">
   <h1>Bell mapping</h1>
-  <p class="lead">The eight bells, from 1 (treble) to 8 (tenor).
-    The notes are {{ range_label }}.
-    Every bell is sent on USB MIDI channel {{ usb_channel }}.</p>
-
-  <table>
-    <thead>
-      <tr>
-        <th class="num">Bell</th>
-        <th>Colour</th>
-        <th>Cable</th>
-        <th>Note</th>
-        <th class="num">MIDI note</th>
-        <th class="num">USB MIDI channel</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for b in bells %}
-      <tr>
-        <td class="num">{{ b.number }}</td>
-        <td><span class="swatch" style="background: {{ b.colour }}"></span></td>
-        <td>{{ b.cable }}</td>
-        <td>{{ b.name }}</td>
-        <td class="num">{{ b.midi }}</td>
-        <td class="num">{{ b.usb_channel }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-
   <h2>Zynthian sound</h2>
   <div class="sound-bar" id="sound-bar" data-url="{% url 'chime_bells_sound' %}">
     <button type="button" class="sound-mute{% if sound.mute %} is-muted{% endif %}" id="sound-mute"
@@ -95,7 +73,9 @@
   </div>
 
   <h2>Which bell is on which channel</h2>
-  <p class="lead">Each row is one socket on the concentrator. Pick the bell its cable goes to, the head
+  <p class="lead">The eight bells run from 1 (treble, {{ treble_note }}) to 8 (tenor, {{ tenor_note }});
+    every bell is sent on USB MIDI channel {{ usb_channel }}.
+    Each row is one socket on the concentrator. Pick the bell its cable goes to, the head
     plugged in, and any MIDI strike delay (0–{{ delay_max }} ms). Pick a bell or head that another row has
     and the two rows swap. Pressing Save stores the map here and pushes it to the concentrator's Pico NVM
     so standalone 5-pin and USB MIDI both use the mapped bells and delays.</p>
@@ -114,14 +94,19 @@
   {% if shared %}<p class="msg error">{% for label, ch in shared %}Head {{ label }} is also recorded in channel {{ ch }}. Saving will make it not plugged in. {% endfor %}</p>{% endif %}
   <form method="post" id="channel-map-form" action="{% url 'chime_bells' %}">{% csrf_token %}
     <input type="hidden" name="{{ version_field }}" value="{{ version }}">
+    <div class="map-cols">
     {% for r in rows %}
+    {% if forloop.counter == 1 %}<div class="map-col map-col-left" data-channels="1-4"><h3>Channels 1&ndash;4</h3>{% endif %}{% if forloop.counter == 5 %}</div><div class="map-col map-col-right" data-channels="5-8"><h3>Channels 5&ndash;8</h3>{% endif %}
     <div class="map-row">
       <span class="chan">Channel {{ r.ch }}</span>
       <span class="swatch big" style="background: {% if r.colour %}{{ r.colour }}{% else %}transparent{% endif %}"></span>
-      <span class="cable">{% if r.cable %}{{ r.cable }}{% else %}no bell{% endif %}</span>
+      <span class="bell-info">
+        <span class="cable">{% if r.cable %}{{ r.cable }}{% else %}no bell{% endif %}</span>
+        <span class="pitch">{% if r.note %}{{ r.note }}, MIDI {{ r.midi }}{% endif %}</span>
+      </span>
       <label>Bell
-        <select class="bell-pick" name="{{ r.bell_field }}">
-          {% for value, text in bell_choices %}<option value="{{ value }}"{% if value == r.bell %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        <select class="bell-pick" name="{{ r.bell_field }}"{% if r.colour %} style="background: {{ r.colour }}; color: {{ r.ink }}"{% endif %}>
+          {% for c in bell_choices %}<option value="{{ c.value }}"{% if c.value == r.bell %} selected{% endif %}{% if c.colour %} style="background: {{ c.colour }}; color: {{ c.ink }}"{% else %} class="no-bell"{% endif %}>{{ c.text }}</option>{% endfor %}
         </select></label>
       <label>Head
         <select class="head-pick" name="{{ r.head_field }}">
@@ -136,6 +121,8 @@
       {% endif %}
     </div>
     {% endfor %}
+    </div>
+    </div>
     <p id="swap-note" class="swap-note"></p>
     <button class="savebtn" type="submit">Save</button>
   </form>
