@@ -74,6 +74,31 @@ def _check_bellmap_command(doc):
     return line
 
 
+def _check_midi_vol_command(doc):
+    """{"cmd":"midi_vol","volume":0..127,"mute":true|false}: either or both.
+    volume a plain int, mute a plain bool (sandswing tune.py parse_command)."""
+    for k in doc:
+        if k not in C.SERIAL_CMD_MIDI_VOL_KEYS:
+            raise ValueError("unknown key %r" % str(k)[:20])
+    if "volume" not in doc and "mute" not in doc:
+        raise ValueError("no volume or mute")
+    out = {"cmd": C.SERIAL_CMD_MIDI_VOL}
+    if "volume" in doc:
+        v = doc["volume"]
+        if not _int(v) or not 0 <= v <= C.MIDI_CC_MAX:
+            raise ValueError("bad volume")
+        out["volume"] = v
+    if "mute" in doc:
+        m = doc["mute"]
+        if not isinstance(m, bool):
+            raise ValueError("bad mute")
+        out["mute"] = m
+    line = json.dumps(out, separators=(",", ":")).encode(C.TEXT_ENCODING)
+    if len(line) > C.SERIAL_CMD_MAX_B:
+        raise ValueError("too long")
+    return line
+
+
 def check_command(doc):
     """A page command (parsed JSON) -> its line (bytes, no newline), built
     from the checked fields only.  ValueError(reason) if it is not one."""
@@ -81,6 +106,8 @@ def check_command(doc):
         raise ValueError("not an align command")
     if doc.get("cmd") == C.SERIAL_CMD_BELLMAP:
         return _check_bellmap_command(doc)
+    if doc.get("cmd") == C.SERIAL_CMD_MIDI_VOL:
+        return _check_midi_vol_command(doc)
     if doc.get("cmd") != C.SERIAL_CMD_NAME:
         raise ValueError("not an align command")
     for k in doc:

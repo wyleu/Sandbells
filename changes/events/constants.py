@@ -461,6 +461,9 @@ SERIAL_CMD_BELLMAP = "bellmap"  # Bells page channel->bell + delay_ms command
 SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
                    "drive10", "thr10", "laser", "lasers", "bench")   # align_scope._KEYS
 SERIAL_CMD_BELLMAP_KEYS = ("cmd", "map", "delay_ms")
+SERIAL_CMD_MIDI_VOL = "midi_vol"  # Zynthian sound: volume (CC 7) and mute (CC 102) from the Pico
+SERIAL_CMD_MIDI_VOL_KEYS = ("cmd", "volume", "mute")
+MIDI_CC_MAX = 127               # volume is a 7-bit MIDI controller value
 SERIAL_CMD_BELLMAP_SLOTS = 8
 DELAY_MS_MIN = 0
 DELAY_MS_MAX = 2000

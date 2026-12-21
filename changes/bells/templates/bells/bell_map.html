@@ -40,6 +40,15 @@
   .bell-map .pico-status.muted { border-left: 0.4rem solid #666; background: #1e1e1e; opacity: 0.85; }
   .bell-map .swap-note { font-size: 1.3rem; min-height: 1.6rem; color: #fc6; }
   .bell-map .note { font-size: 1.1rem; opacity: 0.75; margin-top: 0.8rem; }
+  .bell-map .sound-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.6rem;
+                         padding: 1rem 1.1rem; border: 2px solid #555; border-radius: 0.6rem; margin: 0.6rem 0 1rem; }
+  .bell-map .sound-mute { font-size: 2rem; padding: 0.9rem 2.4rem; min-width: 12rem; border-radius: 0.6rem;
+                          border: 3px solid #4caf50; background: #1f4a2a; color: #fff; cursor: pointer; }
+  .bell-map .sound-mute.is-muted { border-color: #e57373; background: #5a1f1f; }
+  .bell-map .sound-vol { display: inline-flex; align-items: center; gap: 0.8rem; font-size: 1.6rem; flex-wrap: wrap; }
+  .bell-map .sound-range { width: 16rem; height: 2.6rem; cursor: pointer; }
+  .bell-map .sound-pct { font-size: 1.8rem; min-width: 4.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+  .bell-map .sound-state { font-size: 1.2rem; opacity: 0.85; flex-basis: 100%; min-height: 1.5rem; }
 </style>
 {% endblock %}
 {% block main %}
@@ -73,6 +82,17 @@
       {% endfor %}
     </tbody>
   </table>
+
+  <h2>Zynthian sound</h2>
+  <div class="sound-bar" id="sound-bar" data-url="{% url 'chime_bells_sound' %}">
+    <button type="button" class="sound-mute{% if sound.mute %} is-muted{% endif %}" id="sound-mute"
+            aria-pressed="{% if sound.mute %}true{% else %}false{% endif %}">{% if sound.mute %}Unmute{% else %}Mute{% endif %}</button>
+    <label class="sound-vol" for="sound-range">Volume
+      <input class="sound-range" id="sound-range" type="range" min="0" max="100" step="1" value="{% if sound.available %}{{ sound.percent }}{% else %}{{ sound_default_percent }}{% endif %}">
+      <output class="sound-pct" id="sound-pct" for="sound-range">{% if sound.available %}{{ sound.percent }}{% else %}{{ sound_default_percent }}{% endif %} %</output>
+    </label>
+    <span class="sound-state" id="sound-state" aria-live="polite">{% if sound.available %}{% if sound.stale %}Pico sound: last known (heartbeat {{ sound.age_s }} s ago).{% else %}Pico: volume {{ sound.percent }} %{% if sound.mute %}, muted{% endif %} (heartbeat {{ sound.age_s }} s ago).{% endif %}{% else %}Pico sound: {{ sound.reason }}.{% endif %}</span>
+  </div>
 
   <h2>Which bell is on which channel</h2>
   <p class="lead">Each row is one socket on the concentrator. Pick the bell its cable goes to, the head
@@ -121,6 +141,7 @@
   </form>
   {{ bell_data|json_script:"bell-data" }}
   <script src="{% static 'js/channel_map.js' %}"></script>
+  <script src="{% static 'js/midi_vol.js' %}"></script>
   <p class="note">Older mappings are kept; strokes are shown with the mapping that applied at the time.
     Times are {{ tz_name }}.</p>
 </div>
