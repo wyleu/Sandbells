@@ -9,6 +9,7 @@ Sandbells received the row and is NOT part of the key.
 import socket
 from datetime import datetime, timedelta, timezone
 
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -93,6 +94,10 @@ class ChannelMap(models.Model):
     ch = models.PositiveSmallIntegerField()
     bell = models.PositiveSmallIntegerField(
         null=True, blank=True, help_text="Bell number (1 = treble); empty = unmapped")
+    delay_ms = models.PositiveSmallIntegerField(
+        default=0,
+        validators=[MinValueValidator(C.DELAY_MS_MIN), MaxValueValidator(C.DELAY_MS_MAX)],
+        help_text="Per-channel MIDI strike delay in ms (0-2000)")
     valid_from = models.DateTimeField(
         default=timezone.now, help_text="Applies to strokes from this time on")
     note = models.CharField(max_length=C.NOTE_MAX_LEN, blank=True)

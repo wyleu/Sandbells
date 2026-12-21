@@ -456,9 +456,14 @@ SERIAL_CMD_SOCK_ENV = "SANDBELLS_SERIAL_CMD_SOCK"
 SERIAL_CMD_SOCK_MODE = 0o660    # gunicorn and ingest_serial both run as sandbells
 SERIAL_CMD_MAX_B = 256          # one command (sandswing align_scope.MSG_MAX_B)
 SERIAL_CMD_QUEUE_MAX_B = 2048   # bytes waiting for the port; more: dropped (counted)
-SERIAL_CMD_NAME = "align"       # the only command the page may send
+SERIAL_CMD_NAME = "align"       # sandheads align command
+SERIAL_CMD_BELLMAP = "bellmap"  # Bells page channel->bell + delay_ms command
 SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
                    "drive10", "laser", "lasers", "bench")             # align_scope._KEYS
+SERIAL_CMD_BELLMAP_KEYS = ("cmd", "map", "delay_ms")
+SERIAL_CMD_BELLMAP_SLOTS = 8
+DELAY_MS_MIN = 0
+DELAY_MS_MAX = 2000
 SERIAL_CMD_MAX_CH = 16          # a channel number above this is refused here already
 SERIAL_HEADS_PATH = "/run/sandbells-ingest/serial_heads.json"
 SERIAL_HEADS_ENV = "SANDBELLS_SERIAL_HEADS"

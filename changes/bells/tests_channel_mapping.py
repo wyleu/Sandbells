@@ -96,8 +96,10 @@ class PageTests(MappingBase):
         self.assertIn('<option value="8" selected>', first_row)
         self.assertIn('<option value="11" selected>', first_row)
 
-    def test_the_page_says_pitch_still_follows_the_channel(self):
-        self.assertContains(self.client.get(self.url), "does not change which pitch plays yet")
+    def test_the_page_explains_pico_nvm_push(self):
+        r = self.client.get(self.url)
+        self.assertNotContains(r, "does not change which pitch plays yet")
+        self.assertContains(r, "Pico NVM")
 
     def test_two_heads_in_one_channel_are_shown_and_the_second_is_cleared_on_save(self):
         self.h13.channel = FIRST_CH
@@ -252,8 +254,97 @@ class SaveTests(MappingBase):
         self.assertEqual((pushed[FIRST_CH], pushed[SECOND_CH], pushed[THIRD_CH]), (TREBLE, TENOR, SECOND_BELL))
         self.assertEqual(set(pushed), set(CM.CHANNELS))
 
-    def test_the_real_hook_does_nothing(self):
-        self.assertIsNone(CM.push_map_to_concentrator({1: 1}))
+    def test_delay_ms_saves_validates_and_pushes_on_delay_only_change(self):
+        # GET renders both slider and numeric delay inputs and no old placeholder warning
+        r = self.client.get(self.url)
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "does not change which pitch plays yet")
+        self.assertContains(r, 'class="delay-range"')
+        self.assertContains(r, 'name="delay-1"')
+
+        # Out-of-range delay is refused with 400, nothing saved
+        bad = self.form()
+        bad["delay-1"] = "2001"
+        r = self.post(bad)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(rows_of(FIRST_CH)[-1].delay_ms, 0)
+
+        # Non-integer delay is refused with 400
+        bad2 = self.form()
+        bad2["delay-2"] = "abc"
+        r = self.post(bad2)
+        self.assertEqual(r.status_code, 400)
+
+        # Valid delay-only change saves new ChannelMap row and pushes to concentrator
+        with mock.patch("bells.channel_mapping.push_map_to_concentrator", return_value=(True, None)) as push:
+            data = self.form()
+            data["delay-1"] = "175"
+            r = self.post(data)
+            self.assertEqual(r.status_code, 302)
+        self.assertEqual(rows_of(FIRST_CH)[-1].delay_ms, 175)
+        self.assertEqual(rows_of(FIRST_CH)[-1].bell, TENOR)
+        push.assert_called_once()
+        pushed_bells, pushed_delays = push.call_args[0]
+        self.assertEqual(pushed_bells[FIRST_CH], TENOR)
+        self.assertEqual(pushed_delays[FIRST_CH], 175)
+
+    def test_push_map_to_concentrator_via_command_inbox(self):
+        import json, os, tempfile
+        from events import serialheads
+
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = os.path.join(td, "cmd.sock")
+            inbox = serialheads.CommandInbox(sock_path).open()
+            try:
+                ok, why = CM.push_map_to_concentrator(
+                    {1: 8, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7},
+                    {1: 120, 2: 0, 3: 50, 4: 0, 5: 0, 6: 0, 7: 0, 8: 2000},
+                    sock_path=sock_path,
+                )
+                self.assertTrue(ok, why)
+                self.assertIsNone(why)
+                lines = inbox.take()
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0].endswith(b"\n"))
+                doc = json.loads(lines[0].decode("utf-8"))
+                self.assertEqual(doc, {
+                    "cmd": "bellmap",
+                    "map": [8, 1, 2, 3, 4, 5, 6, 7],
+                    "delay_ms": [120, 0, 50, 0, 0, 0, 0, 2000],
+                })
+            finally:
+                inbox.close()
+
+            # Missing socket fails cleanly without raising
+            ok, why = CM.push_map_to_concentrator({1: 8}, {1: 50}, sock_path=os.path.join(td, "gone.sock"))
+            self.assertFalse(ok)
+            self.assertTrue(why)
+
+    def test_pico_readback_matches_and_differs_on_page(self):
+        # Matching live heartbeat
+        live_match = {
+            "heartbeat": {"body": {"bm": [8, 1, 2, 4, 5, 6, 7, 8], "bd": [0] * 8}},
+            "age_ms": 2000, "stale": False,
+        }
+        with mock.patch("events.serialingest.latest", return_value=live_match):
+            r = self.client.get(self.url)
+            self.assertContains(r, "matches saved map and delays")
+            self.assertContains(r, "Pico: bell 8, 0 ms")
+
+        # Differing live heartbeat
+        live_diff = {
+            "heartbeat": {"body": {"bm": [1, 2, 3, 4, 5, 6, 7, 8], "bd": [50, 0, 0, 0, 0, 0, 0, 0]}},
+            "age_ms": 3000, "stale": False,
+        }
+        with mock.patch("events.serialingest.latest", return_value=live_diff):
+            r = self.client.get(self.url)
+            self.assertContains(r, "concentrator holds a different map or delay")
+            self.assertContains(r, "Pico: bell 1, 50 ms")
+
+        # No serial heartbeat
+        with mock.patch("events.serialingest.latest", return_value=None):
+            r = self.client.get(self.url)
+            self.assertContains(r, "no serial heartbeat yet")
 
 
 class ResolveSwapsTests(TestCase):

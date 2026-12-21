@@ -347,12 +347,17 @@ def _bells_page(request, state, status=HTTP_OK):
               "colour": colours[number], "cable": cables[number],
               "usb_channel": bell_map.USB_MIDI_CHANNEL}
              for number, midi, name in bell_map.BELLS]
+    pico = channel_mapping.pico_readback(state)
     return render(request, "bells/bell_map.html", {
         "bells": bells,
-        "rows": channel_mapping.rows(state),
+        "rows": channel_mapping.rows(state, pico=pico),
         "bell_choices": channel_mapping.bell_choices(),
         "head_choices": channel_mapping.head_choices(),
         "bell_data": channel_mapping.bell_data(),
+        "pico": pico,
+        "delay_min": channel_mapping.DELAY_MIN_MS,
+        "delay_max": channel_mapping.DELAY_MAX_MS,
+        "delay_step": channel_mapping.DELAY_SLIDER_STEP,
         "version": state.version,
         "version_field": channel_mapping.VERSION_FIELD,
         "shared": state.shared,

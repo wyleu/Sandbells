@@ -57,13 +57,33 @@
         "Swapped with channel " + (r.swapped + 1) + ": it now has the " + kind + " this row had.");
     }
 
+    function syncDelay(row) {
+      var range = row.querySelector("input.delay-range");
+      var num = row.querySelector("input.delay-num");
+      if (!range || !num) return;
+      range.addEventListener("input", function () { num.value = range.value; });
+      num.addEventListener("input", function () {
+        var v = parseInt(num.value, 10);
+        if (!isNaN(v)) {
+          var min = parseInt(range.min || "0", 10);
+          var max = parseInt(range.max || "2000", 10);
+          if (v < min) v = min;
+          if (v > max) v = max;
+          range.value = String(v);
+        }
+      });
+    }
+
     ["bell", "head"].forEach(function (kind) {
       remember(kind);
       rows.forEach(function (row, i) {
         row.querySelector("select." + kind + "-pick").addEventListener("change", function () { onChange(kind, i); });
       });
     });
-    rows.forEach(paint);
+    rows.forEach(function (row) {
+      paint(row);
+      syncDelay(row);
+    });
   }
 
   global.ChannelMap = { applyPick: applyPick, wire: wire, NONE: NONE };

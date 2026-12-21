@@ -89,3 +89,32 @@ test("channel_map.js: the swatch and cable name follow the bell picker, and a cl
   p.rows[0].head.listeners.change();
   assert.equal(p.rows[1].head.value, "11");
 });
+
+test("channel_map.js: delay slider and number input stay in sync", () => {
+  const CM = load();
+  const mkInput = (value, extra = {}) => {
+    const inp = Object.assign({ value: String(value), listeners: {} }, extra);
+    inp.addEventListener = (ev, fn) => { inp.listeners[ev] = fn; };
+    return inp;
+  };
+  const p = fakePage(["8", "1"], ["11", "12"]);
+  p.rows.forEach((row) => {
+    row.range = mkInput("0", { min: "0", max: "2000" });
+    row.num = mkInput("0");
+    const orig = row.querySelector;
+    row.querySelector = (sel) => {
+      if (sel === "input.delay-range") return row.range;
+      if (sel === "input.delay-num") return row.num;
+      return orig(sel);
+    };
+  });
+  CM.wire(p.doc);
+  // Dragging slider updates numeric input
+  p.rows[0].range.value = "175";
+  p.rows[0].range.listeners.input();
+  assert.equal(p.rows[0].num.value, "175");
+  // Typing exact ms updates slider
+  p.rows[1].num.value = "423";
+  p.rows[1].num.listeners.input();
+  assert.equal(p.rows[1].range.value, "423");
+});

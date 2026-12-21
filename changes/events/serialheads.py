@@ -45,10 +45,43 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _check_bellmap_command(doc):
+    for k in doc:
+        if k not in C.SERIAL_CMD_BELLMAP_KEYS:
+            raise ValueError("unknown key %r" % str(k)[:20])
+    raw_map = doc.get("map")
+    if not isinstance(raw_map, list) or len(raw_map) != C.SERIAL_CMD_BELLMAP_SLOTS:
+        raise ValueError("bad map")
+    bmap = []
+    for b in raw_map:
+        if not _int(b) or not 1 <= b <= C.SERIAL_CMD_BELLMAP_SLOTS:
+            raise ValueError("bad bell")
+        bmap.append(b)
+    out = {"cmd": C.SERIAL_CMD_BELLMAP, "map": bmap}
+    if "delay_ms" in doc and doc["delay_ms"] is not None:
+        raw_d = doc["delay_ms"]
+        if not isinstance(raw_d, list) or len(raw_d) != C.SERIAL_CMD_BELLMAP_SLOTS:
+            raise ValueError("bad delay_ms")
+        delays = []
+        for d in raw_d:
+            if not _int(d) or not C.DELAY_MS_MIN <= d <= C.DELAY_MS_MAX:
+                raise ValueError("bad delay_ms")
+            delays.append(d)
+        out["delay_ms"] = delays
+    line = json.dumps(out, separators=(",", ":")).encode(C.TEXT_ENCODING)
+    if len(line) > C.SERIAL_CMD_MAX_B:
+        raise ValueError("too long")
+    return line
+
+
 def check_command(doc):
     """A page command (parsed JSON) -> its line (bytes, no newline), built
     from the checked fields only.  ValueError(reason) if it is not one."""
-    if not isinstance(doc, dict) or doc.get("cmd") != C.SERIAL_CMD_NAME:
+    if not isinstance(doc, dict):
+        raise ValueError("not an align command")
+    if doc.get("cmd") == C.SERIAL_CMD_BELLMAP:
+        return _check_bellmap_command(doc)
+    if doc.get("cmd") != C.SERIAL_CMD_NAME:
         raise ValueError("not an align command")
     for k in doc:
         if k not in C.SERIAL_CMD_KEYS:
