@@ -50,6 +50,7 @@ F_SRV = "srv"
 F_STRATUM = "stratum"
 F_BODY = "body"
 BODY_CH = "ch"
+BODY_BELL = "bell"              # direct bell number when already mapped by sandswing bellmap
 BODY_UID = "uid"                # sand.panel/v1 heartbeat body: the Pico's unique id
 
 REQUIRED_STR_FIELDS = (F_TYPE, F_SRC, F_ID, F_BOOT_ID)

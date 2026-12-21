@@ -36,6 +36,27 @@ class ChannelMapper:
         i = len(froms) if at_ms is None else bisect_right(froms, at_ms)
         return bells[i - 1] if i else None
 
+    def bell_for_stroke(self, src, ch, at_ms, bell=None):
+        """Resolve a stroke's bell: use its recorded bell directly when present
+        (bypassing ChannelMap so already-mapped MIDI strokes are never
+        double-mapped), else fall back to ChannelMap."""
+        if isinstance(bell, int) and not isinstance(bell, bool):
+            return bell
+        return self.bell_for(src, ch, at_ms)
+
+    def bell_for_event(self, event, at_ms):
+        """Resolve an Event row's bell: body['bell'] when present, else ChannelMap."""
+        return self.bell_for_stroke(event.src, event.ch, at_ms, stroke_bell(event.body))
+
+
+def stroke_bell(body):
+    """Direct bell number carried on a stroke's body (e.g. MIDI strokes already
+    mapped by sandswing bellmap), or None when absent or invalid."""
+    if not isinstance(body, dict):
+        return None
+    v = body.get(C.BODY_BELL)
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
 
 def ch_label(ch):
     return C.CH_LABEL % ch

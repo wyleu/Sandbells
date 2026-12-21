@@ -11,7 +11,7 @@ from collections import namedtuple
 from . import constants as C
 
 # at_ms: utc_ms, or received time when the stroke was unsynced
-Stroke = namedtuple("Stroke", "src boot_id seq ch tick_ms at_ms")
+Stroke = namedtuple("Stroke", "src boot_id seq ch tick_ms at_ms bell", defaults=(None,))
 
 
 class Ring:
@@ -61,20 +61,24 @@ def summarise(ring, mapper, ch_label, events_in_span):
     rebound mid-ring counts once: under its bell(s) while mapped, and as
     "unmapped" (that channel's own count) while not.  A channel's "bell" is
     its mapping at its last stroke in the ring."""
-    per_ch, per_bell = {}, {}
+    per_ch, per_bell, bell_no_ch = {}, {}, {}
     for s in ring.strokes:
-        bell = mapper.bell_for(ring.src, s.ch, s.at_ms)
-        c = per_ch.setdefault(s.ch, {"ch": s.ch, "label": ch_label(s.ch),
-                                     "strokes": 0, "unmapped": 0})
-        c["bell"] = bell
-        c["strokes"] += 1
-        if bell is None:
-            c["unmapped"] += 1
-        else:
+        bell = mapper.bell_for_stroke(ring.src, s.ch, s.at_ms, s.bell)
+        if s.ch is not None:
+            c = per_ch.setdefault(s.ch, {"ch": s.ch, "label": ch_label(s.ch),
+                                         "strokes": 0, "unmapped": 0})
+            c["bell"] = bell
+            c["strokes"] += 1
+            if bell is None:
+                c["unmapped"] += 1
+            else:
+                per_bell.setdefault(bell, {})
+                per_bell[bell][s.ch] = per_bell[bell].get(s.ch, 0) + 1
+        elif bell is not None:
             per_bell.setdefault(bell, {})
-            per_bell[bell][s.ch] = per_bell[bell].get(s.ch, 0) + 1
+            bell_no_ch[bell] = bell_no_ch.get(bell, 0) + 1
     bells = [{"bell": bell, "chs": sorted(counts), "per_ch": dict(sorted(counts.items())),
-              "strokes": max(counts.values())}
+              "strokes": (max(counts.values()) if counts else 0) + bell_no_ch.get(bell, 0)}
              for bell, counts in sorted(per_bell.items())]
     unmapped = sorted(c for c, v in per_ch.items() if v["unmapped"])
     span = ring.last.seq - ring.first.seq + 1

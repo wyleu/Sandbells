@@ -17,7 +17,7 @@ from . import localtime as LT
 from .api import _event_json
 from .mapping import ChannelMapper
 from .models import Event, receiving_host
-from .queries import (ring_from, ring_json, rings_starting_between, stroke_days,
+from .queries import (_strokes, ring_from, ring_json, rings_starting_between, stroke_days,
                       stroke_intervals)
 
 
@@ -95,8 +95,8 @@ def ring_page(request, src, boot_id, first_seq):
     if ring is None:
         raise Http404("no ring starts at %s/%s/%d" % (src, boot_id, first_seq))
     mapper = ChannelMapper.from_db()
-    rows = list(Event.objects.defer("raw")
-                .filter(src=src, boot_id=boot_id, type=C.TYPE_STROKE, ch__isnull=False,
+    rows = list(_strokes(src).defer("raw")
+                .filter(boot_id=boot_id,
                         seq__gte=ring.first.seq, seq__lte=ring.last.seq)
                 .order_by("-seq")[:C.RING_TABLE_MAX_ROWS])[::-1]   # the last ones, oldest first
     intervals = stroke_intervals(rows)

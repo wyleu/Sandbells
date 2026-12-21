@@ -43,12 +43,16 @@
     if (flash) tr.className = "new";
     cell(tr, e.at_hms_ms, e.time_ok ? "" : "dim");
     var who = cell(tr, e.bell_label || "—", "");
-    var ch = document.createElement("span");
-    ch.className = "ch";
-    ch.textContent = "ch" + e.ch;
-    who.appendChild(ch);
+    if (e.ch !== null && e.ch !== undefined) {
+      var ch = document.createElement("span");
+      ch.className = "ch";
+      ch.textContent = "ch" + e.ch;
+      who.appendChild(ch);
+    }
     var bt = cell(tr, null, "beat");               // gold mark: early (lead) left, late (lag) right
-    var hit = beat ? beat.observe(e.src + "/" + e.boot_id + "/" + e.ch, e.interval_ms) : null;
+    var beatKey = e.src + "/" + e.boot_id + "/" +
+      (e.ch !== null && e.ch !== undefined ? e.ch : "b" + e.bell);
+    var hit = beat ? beat.observe(beatKey, e.interval_ms) : null;
     if (hit) {
       var bar = document.createElement("span");    // from the centre line to the mark
       bar.className = "beat-bar";
@@ -179,7 +183,7 @@
         var evs = data.events || [];
         var flash = lastId !== null;                        // not on first load
         evs.forEach(function (e) {
-          if (e.type !== "stroke" || e.ch === null) { addInfoRow(e, flash); return; }
+          if (e.type !== "stroke" || (e.ch === null && e.bell === null)) { addInfoRow(e, flash); return; }
           addRow(e, flash);
           lastAt = e.at_ms;
         });

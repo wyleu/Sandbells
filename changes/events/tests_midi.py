@@ -41,9 +41,13 @@ CARDS = """ 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0
 """
 
 _quiet = {}
+_env = {}
 
 
 def setUpModule():
+    # Isolate from any live /run/sandbells-ingest/serial_status.json on a Pi.
+    _env["old"] = os.environ.get(C.SERIAL_STATUS_ENV)
+    os.environ[C.SERIAL_STATUS_ENV] = os.path.join(tempfile.gettempdir(), "no-such-serial-status-midi.json")
     for name in (C.LOGGER_NAME, C.LOGGER_NAME + ".midi"):
         log = logging.getLogger(name)
         _quiet[name] = (log.handlers[:], log.propagate)
@@ -51,6 +55,10 @@ def setUpModule():
 
 
 def tearDownModule():
+    if _env.get("old") is None:
+        os.environ.pop(C.SERIAL_STATUS_ENV, None)
+    else:
+        os.environ[C.SERIAL_STATUS_ENV] = _env["old"]
     for name, (h, p) in _quiet.items():
         log = logging.getLogger(name)
         log.handlers, log.propagate = h, p
@@ -765,6 +773,161 @@ class MarkSinkTests(SimpleTestCase):
         p.mark_sink = None
         self.at(p, 100, on(65), stamp(1, 1, 1000), off(65))
         self.assertEqual(len(ing.docs), 1)
+
+
+# ---- Pico bellmap active: no double-mapping ------------------------------------
+class BellmapNoDoubleMapTests(TestCase, TmpDir):
+    """When sandswing bellmap is active, the Pico already maps ch -> bell on
+    USB MIDI (and stamps with that 1..8 bell index).  ingest_midi records
+    body["bell"] and reverse-looks up the physical ch from serial_status.json's
+    bm; API/views/rings use body["bell"] directly without re-applying ChannelMap."""
+
+    def _write_serial_status(self, bm, path=None):
+        path = path or os.path.join(self.tmpdir(), "serial_status.json")
+        now_ms = int(time.time() * C.MS_PER_S)
+        body = {"v": 1, "bm": bm, "bd": [0] * 8} if bm is not None else {"v": 1}
+        doc = {
+            "state": "running",
+            "written_ms": now_ms,
+            "heartbeat_ms": now_ms,
+            "heartbeat": {"schema": C.SERIAL_HB_SCHEMA, "type": "hb", "body": body,
+                          "serial": {"period_s": 5}},
+            "serial": {"connected": True, "port": "/dev/ttyACM0"},
+        }
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        return path
+
+    def test_read_pico_bellmap_and_reverse_lookup(self):
+        missing = os.path.join(self.tmpdir(), "nope.json")
+        self.assertIsNone(midiingest.read_pico_bellmap(missing))
+        no_bm = self._write_serial_status(None)
+        self.assertIsNone(midiingest.read_pico_bellmap(no_bm))
+        bad_bm = self._write_serial_status([1, 2, 3])
+        self.assertIsNone(midiingest.read_pico_bellmap(bad_bm))
+        bm = [8, 6, 4, 1, 2, 3, 5, 7]
+        good = self._write_serial_status(bm)
+        self.assertEqual(midiingest.read_pico_bellmap(good), bm)
+        self.assertEqual(midiingest.reverse_bellmap(bm, 8), 1)
+        self.assertEqual(midiingest.reverse_bellmap(bm, 1), 4)
+        self.assertEqual(midiingest.reverse_bellmap([8, 8, 4, 1, 2, 3, 5, 7], 8), None)
+        self.assertEqual(midiingest.reverse_bellmap([8, 8, 4, 1, 2, 3, 5, 7], 6), None)
+
+    def test_handle_notes_with_bm_pairs_stamp_stores_bell_and_physical_ch(self):
+        bm = [8, 6, 4, 1, 2, 3, 5, 7]
+        spath = self._write_serial_status(bm)
+        mpath = os.path.join(self.tmpdir(), "midi_status.json")
+        status = midiingest.MidiStatus(mpath)
+        ingest = Ingest(EventStore(), status=status)
+        maker = midiingest.StrokeMaker(boot_id="bm0001")
+        pairer = midiingest.StampPairer(ingest, maker, status)
+        marks = []
+        pairer.mark_sink = lambda ch, msg, at_ms, stamped: marks.append((ch, msg.kind, msg.note, stamped))
+        with mock.patch.dict(os.environ, {C.SERIAL_STATUS_ENV: spath}):
+            # Bell 8 = note 53, stamped with 8 (same 1..8 bell index), physical ch 1 in bm
+            n = midiingest.handle_notes(
+                [on(TENOR), stamp(1, 8, 600001000), off(TENOR)],
+                ingest, maker, status, utc_ms=1792578276500, tick_ms=5000, pairer=pairer,
+            )
+            ingest.flush()
+        self.assertEqual(n, 1)
+        ev = Event.objects.get(src=C.MIDI_SRC, boot_id="bm0001", seq=1)
+        self.assertEqual(ev.ch, 1)
+        self.assertEqual(ev.body[C.BODY_BELL], 8)
+        self.assertEqual(ev.body[C.BODY_CH], 1)
+        self.assertEqual(ev.body[C.MIDI_BODY_NOTE], TENOR)
+        self.assertTrue(ev.body[C.MIDI_BODY_STAMPED])
+        # Both NoteOn and NoteOff marks go to physical channel 1 (not 8)
+        self.assertEqual(marks, [(1, ON, TENOR, True), (1, OFF, TENOR, False)])
+
+    def test_handle_notes_ambiguous_shared_bell_sets_ch_none(self):
+        bm = [8, 8, 4, 1, 2, 3, 5, 7]
+        spath = self._write_serial_status(bm)
+        mpath = os.path.join(self.tmpdir(), "midi_status.json")
+        status = midiingest.MidiStatus(mpath)
+        ingest = Ingest(EventStore(), status=status)
+        maker = midiingest.StrokeMaker(boot_id="bm0002")
+        pairer = midiingest.StampPairer(ingest, maker, status)
+        marks = []
+        pairer.mark_sink = lambda ch, msg, at_ms, stamped: marks.append((ch, msg.kind))
+        with mock.patch.dict(os.environ, {C.SERIAL_STATUS_ENV: spath}):
+            n = midiingest.handle_notes(
+                [on(TENOR), stamp(1, 8, 600002000), off(TENOR)],
+                ingest, maker, status, utc_ms=1792578277500, tick_ms=6000, pairer=pairer,
+            )
+            ingest.flush()
+        self.assertEqual(n, 1)
+        ev = Event.objects.get(src=C.MIDI_SRC, boot_id="bm0002", seq=1)
+        self.assertIsNone(ev.ch)
+        self.assertEqual(ev.body[C.BODY_BELL], 8)
+        self.assertNotIn(C.BODY_CH, ev.body)
+        self.assertEqual(marks, [])
+
+    def test_handle_notes_without_bm_preserves_legacy_behaviour(self):
+        no_bm = self._write_serial_status(None)
+        mpath = os.path.join(self.tmpdir(), "midi_status.json")
+        status = midiingest.MidiStatus(mpath)
+        ingest = Ingest(EventStore(), status=status)
+        maker = midiingest.StrokeMaker(boot_id="legacy01")
+        with mock.patch.dict(os.environ, {C.SERIAL_STATUS_ENV: no_bm}):
+            midiingest.handle_notes(
+                [on(TENOR)], ingest, maker, status, utc_ms=1792578278500, tick_ms=7000,
+            )
+            ingest.flush()
+        ev = Event.objects.get(src=C.MIDI_SRC, boot_id="legacy01", seq=1)
+        self.assertEqual(ev.ch, 8)
+        self.assertNotIn(C.BODY_BELL, ev.body)
+
+    def test_api_ring_and_views_never_double_map_body_bell_and_keep_historical(self):
+        from .models import ChannelMap, UNIX_EPOCH
+        from .queries import reset_ring_cache
+
+        reset_ring_cache()
+        # ChannelMap maps ch 1 -> Bell 2 and ch 8 -> Bell 5 (would corrupt Bell 8 if re-applied!)
+        ChannelMap.objects.create(src=C.DEFAULT_SRC, ch=1, bell=2, valid_from=UNIX_EPOCH)
+        ChannelMap.objects.create(src=C.DEFAULT_SRC, ch=8, bell=5, valid_from=UNIX_EPOCH)
+
+        # 1) New bellmap MIDI stroke: body.bell=8, ch=1 -> must resolve to Bell 8, ch 1
+        Event.objects.create(
+            src=C.MIDI_SRC, device_id=C.MIDI_DEVICE_ID, boot_id="nomap1", seq=1,
+            type=C.TYPE_STROKE, ch=1, tick_ms=1000, utc_ms=1792578300000,
+            body={"ch": 1, "bell": 8, "note": TENOR, "vel": 100, "via": C.MIDI_SRC},
+        )
+        # 2) Ambiguous shared-bell MIDI stroke: body.bell=8, ch=None -> must resolve to Bell 8, ch None
+        Event.objects.create(
+            src=C.MIDI_SRC, device_id=C.MIDI_DEVICE_ID, boot_id="nomap1", seq=2,
+            type=C.TYPE_STROKE, ch=None, tick_ms=2000, utc_ms=1792578301000,
+            body={"bell": 8, "note": TENOR, "vel": 100, "via": C.MIDI_SRC},
+        )
+        # 3) Historical MIDI stroke (no body.bell): ch=8 -> falls back to ChannelMap -> Bell 5
+        Event.objects.create(
+            src=C.MIDI_SRC, device_id=C.MIDI_DEVICE_ID, boot_id="nomap1", seq=3,
+            type=C.TYPE_STROKE, ch=8, tick_ms=3000, utc_ms=1792578302000,
+            body={"ch": 8, "note": TENOR, "vel": 100, "via": C.MIDI_SRC},
+        )
+
+        r = self.client.get("/events/api/since/?src=midi&type=stroke&limit=10")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        got = [(e["seq"], e["bell"], e["bell_label"], e["ch"]) for e in data["events"]]
+        self.assertEqual(got, [
+            (1, 8, "Bell 8", 1),
+            (2, 8, "Bell 8", None),
+            (3, 5, "Bell 5", 8),
+        ])
+        ring = data["ring"]
+        self.assertEqual(ring["strokes"], 3)
+        by_bell = {b["bell"]: b for b in ring["bells"]}
+        self.assertEqual(by_bell[8]["strokes"], 2)
+        self.assertEqual(by_bell[8]["chs"], [1])
+        self.assertEqual(by_bell[5]["strokes"], 1)
+
+        # Ring page includes all 3 strokes (including ch=None)
+        rp = self.client.get("/events/ring/midi/nomap1/1/")
+        self.assertEqual(rp.status_code, 200)
+        body = rp.content.decode("utf-8")
+        self.assertIn('"bell": 8', body)
+        self.assertIn('"bell": 5', body)
 
 
 # ---- the real kernel path: snd-virmidi --------------------------------------------

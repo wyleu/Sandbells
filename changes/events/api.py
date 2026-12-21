@@ -17,7 +17,7 @@ from django.http import JsonResponse
 
 from . import constants as C
 from . import localtime as LT
-from .mapping import ChannelMapper, ch_label
+from .mapping import ChannelMapper, ch_label, stroke_bell
 from .ingeststatus import read_ingest_status
 from .linkstate import read_link_state
 from .midiingest import midi_status_path
@@ -50,7 +50,7 @@ def time_ok(acc, sync):
 
 def _event_json(e, mapper, intervals):
     at_ms = e.utc_ms if e.utc_ms is not None else LT.dt_to_ms(e.received_at)
-    bell = mapper.bell_for(e.src, e.ch, at_ms) if e.ch is not None else None
+    bell = mapper.bell_for_event(e, at_ms)
     return {
         "at_ms": at_ms, "at_hms_ms": LT.local_hms_ms(at_ms),
         "bell_label": C.BELL_LABEL % bell if bell is not None else None,
@@ -79,7 +79,8 @@ def since(request):
     intervals = stroke_intervals(rows)
     out = {"host": receiving_host(), "server_ms": _now_ms(), "latest_id": latest,
            "events": [_event_json(e, mapper, intervals) for e in rows]}
-    strokes = [e for e in rows if e.type == C.TYPE_STROKE and e.ch is not None]
+    strokes = [e for e in rows if e.type == C.TYPE_STROKE
+               and (e.ch is not None or stroke_bell(e.body) is not None)]
     if strokes:                       # only when something new arrived
         last = strokes[-1]
         ring = current_ring(last.src, last.boot_id, last.seq)

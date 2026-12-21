@@ -47,6 +47,7 @@ import time
 from collections import deque, namedtuple
 
 from . import constants as C
+from . import serialingest
 from .ingeststatus import IngestStatus
 from .midiparse import MidiParser, parse_seq_line, StampMessage
 
@@ -296,16 +297,48 @@ class MidiStatus(IngestStatus):
         self.midi["recent_errors"] = list(self.errors)
 
 
+# ---- Pico bellmap (from ingest_serial's live heartbeat) -----------------------
+_UNSET = object()
+
+
+def read_pico_bellmap(path=None):
+    """The Pico's live channel -> bell map [b1..b8] from ingest_serial's
+    status file, or None when absent or invalid (older firmware, no serial
+    heartbeat yet).  Never raises."""
+    try:
+        info = serialingest.latest(path=path)
+    except Exception:
+        return None
+    if not info:
+        return None
+    hb = info.get("heartbeat") or {}
+    body = hb.get("body") if isinstance(hb.get("body"), dict) else {}
+    bm = body.get("bm")
+    n = len(C.MIDI_NOTE_TO_CH)
+    if not (isinstance(bm, list) and len(bm) == n
+            and all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= n
+                    for x in bm)):
+        return None
+    return bm
+
+
+def reverse_bellmap(bm, bell):
+    """Unique 1-based physical concentrator channel mapped to bell in bm, else None."""
+    matches = [i + 1 for i, b in enumerate(bm) if b == bell]
+    return matches[0] if len(matches) == 1 else None
+
+
 # ---- notes -> strokes ---------------------------------------------------------
 class StrokeMaker:
     """NoteMessage -> sand.event/v1 stroke text (or None), own boot_id/seq."""
 
     def __init__(self, channel=C.MIDI_CHANNEL, note_to_ch=None, wall=time.time,
-                 tick=time.monotonic, boot_id=None):
+                 tick=time.monotonic, boot_id=None, bellmap=None):
         self.channel = int(channel)
         self.note_to_ch = dict(C.MIDI_NOTE_TO_CH if note_to_ch is None else note_to_ch)
         self.wall, self.tick = wall, tick
         self.boot_id = boot_id or os.urandom(4).hex()   # one per run, as a Pico boot
+        self.bellmap = read_pico_bellmap if bellmap is None else bellmap
         self.seq = 0
 
     def why_not(self, msg):
@@ -328,11 +361,35 @@ class StrokeMaker:
             return None
         return self.note_to_ch.get(msg.note)
 
-    def event(self, msg, utc_ms, tick_ms, extra=None):
+    def mark_ch_of(self, msg, bm=_UNSET):
+        """Physical concentrator channel (1..8) for a NoteOn/NoteOff mark on
+        the sandheads alignment graph, or None when unmapped or ambiguous."""
+        note_idx = self.bell_of(msg)
+        if note_idx is None:
+            return None
+        if bm is _UNSET:
+            bm = self.bellmap()
+        if bm is None:
+            return note_idx
+        return reverse_bellmap(bm, note_idx)
+
+    def event(self, msg, utc_ms, tick_ms, extra=None, bm=_UNSET):
         """extra: more body fields (the stamp's)."""
         self.seq += 1
-        body = {C.BODY_CH: self.note_to_ch[msg.note], C.MIDI_BODY_NOTE: msg.note,
-                C.MIDI_BODY_VEL: msg.velocity, C.MIDI_BODY_VIA: C.MIDI_SRC}
+        note_idx = self.note_to_ch[msg.note]
+        if bm is _UNSET:
+            bm = self.bellmap()
+        if bm is not None:
+            # Pico bellmap is active: the MIDI note already names the bell, so
+            # record body["bell"] directly and reverse-look up the physical ch.
+            phys_ch = reverse_bellmap(bm, note_idx)
+            body = {C.BODY_BELL: note_idx, C.MIDI_BODY_NOTE: msg.note,
+                    C.MIDI_BODY_VEL: msg.velocity, C.MIDI_BODY_VIA: C.MIDI_SRC}
+            if phys_ch is not None:
+                body[C.BODY_CH] = phys_ch
+        else:
+            body = {C.BODY_CH: note_idx, C.MIDI_BODY_NOTE: msg.note,
+                    C.MIDI_BODY_VEL: msg.velocity, C.MIDI_BODY_VIA: C.MIDI_SRC}
         body.update(extra or {})
         return json.dumps({
             C.F_SCHEMA: C.SCHEMA_EVENT_V1, C.F_TYPE: C.TYPE_STROKE, C.F_SRC: C.MIDI_SRC,
@@ -486,9 +543,9 @@ class StampPairer:
             why = self.maker.why_not(msg)
             self.status.note(msg, utc_ms, why is None, why if why != "note_offs" else None)
             if msg.kind == C.MIDI_OFF:
-                bell = self.maker.bell_of(msg)         # an OFF has no stamp: when it was read
-                if bell is not None:
-                    self._mark(bell, msg, utc_ms, False)
+                mark_ch = self.maker.mark_ch_of(msg)   # an OFF has no stamp: when it was read
+                if mark_ch is not None:
+                    self._mark(mark_ch, msg, utc_ms, False)
             if why is None:
                 ch = self.maker.ch_of(msg)
                 if ch in self.pending:                 # its stamp never came
@@ -538,8 +595,11 @@ class StampPairer:
             self.stamped += 1
         else:
             self.unstamped += 1
-        self._mark(ch, msg, utc_ms, host is not None)     # a NoteOn: the stamped time when there is one
-        self.ingest.handle_frame(self.maker.event(msg, utc_ms, tick_ms, extra), peer=self.peer)
+        bm = self.maker.bellmap()
+        mark_ch = ch if bm is None else reverse_bellmap(bm, ch)
+        if mark_ch is not None:
+            self._mark(mark_ch, msg, utc_ms, host is not None)     # a NoteOn: the stamped time when there is one
+        self.ingest.handle_frame(self.maker.event(msg, utc_ms, tick_ms, extra, bm=bm), peer=self.peer)
         return 1
 
     def expire(self, tick_ms):

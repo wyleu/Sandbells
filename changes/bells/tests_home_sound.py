@@ -1,32 +1,57 @@
 """The home page's Zynthian sound controls: a vertical volume slider to the right of the bell
 display, as tall as it, and a Mute / Unmute button in the middle of the bell display."""
 
+import os
+import tempfile
+from unittest import mock
+
 from django.test import TestCase
 from django.urls import reverse
+
+from events import constants as EC
 
 
 class HomeSoundTests(TestCase):
     def setUp(self):
+        # Isolate from any live /run/sandbells-ingest/serial_status.json on a Pi.
+        p = mock.patch.dict(os.environ, {
+            EC.SERIAL_STATUS_ENV: os.path.join(tempfile.gettempdir(), "no-such-serial-status-home-sound.json"),
+        })
+        p.start()
+        self.addCleanup(p.stop)
         self.body = self.client.get("/").content.decode("utf-8")
 
-    def test_home_page_has_the_sound_controls_beside_the_bell_display(self):
+    def test_home_page_has_the_sound_controls_inside_the_250px_bell_display(self):
         b = self.body
         self.assertIn('id="bell-sound"', b)
         self.assertIn('data-url="%s"' % reverse("chime_bells_sound"), b)
         self.assertIn('id="bell-display"', b)
-        self.assertLess(b.index('id="bell-display"'), b.index('id="bell-circle"'))
-        self.assertLess(b.index('id="bell-circle"'), b.index('id="home-mute"'))
-        self.assertLess(b.index('id="home-mute"'), b.index('id="bell-display-end"') if 'id="bell-display-end"' in b
-                        else b.index('class="home-vol"'))
-        self.assertLess(b.index('class="home-vol"'), b.index('id="home-vol-range"'))
+        # .home-vol lives inside #bell-display (before #home-sound-state), all within 250 px
+        display_html = b.split('id="bell-display"')[1].split('id="home-sound-state"')[0]
+        self.assertIn('class="bell-ring-wrap"', display_html)
+        self.assertIn('id="bell-circle"', display_html)
+        self.assertIn('id="home-mute"', display_html)
+        self.assertIn('class="home-vol"', display_html)
+        self.assertIn('id="home-vol-range"', display_html)
+        self.assertLess(display_html.index('id="bell-circle"'), display_html.index('id="home-mute"'))
+        self.assertLess(display_html.index('id="home-mute"'), display_html.index('class="home-vol"'))
         self.assertIn("js/home_sound.js", b)
+        # total width stays within the 250 px #west column
+        disp_css = b.split(".bell-display {")[1].split("}")[0]
+        self.assertIn("width: 250px", disp_css)
+        self.assertIn("height: 250px", disp_css)
+        self.assertIn("box-sizing: border-box", disp_css)
+        ring_css = b.split(".bell-ring-wrap {")[1].split("}")[0]
+        self.assertIn("width: 194px", ring_css)
+        vol_css = b.split(".home-vol {")[1].split("}")[0]
+        self.assertIn("width: 46px", vol_css)
 
     def test_the_volume_slider_is_vertical(self):
         self.assertIn('id="home-vol-range" type="range" min="0" max="100" step="1"', self.body)
         self.assertIn('orient="vertical"', self.body)
         self.assertIn("writing-mode: vertical-lr", self.body)
         self.assertIn(".home-vol {\n      display: flex;\n      flex-direction: column;", self.body)
-        self.assertIn("height: 250px;\n      width: 56px;", self.body)       # as tall as #bell-circle
+        self.assertIn("height: 100%;\n      width: 46px;", self.body)
 
     def test_the_mute_button_is_centred_on_the_bell_display_with_the_bell_highlight(self):
         self.assertIn('aria-pressed="false"', self.body)
@@ -48,7 +73,7 @@ class HomeSoundTests(TestCase):
         self.assertIn(".home-mute.is-muted .icon-sound-on { display: none; }", self.body)
         self.assertIn(".home-mute.is-muted .icon-sound-off { display: block; }", self.body)
         css = self.body.split(".home-mute {")[1].split("}")[0]
-        for rule in ("position: absolute", "left: 50%", "top: 50%", "border-radius: 50%", "border: 4px solid #5a5a5a"):
+        for rule in ("position: absolute", "left: 50%", "top: 50%", "border-radius: 50%", "border: 3px solid #5a5a5a"):
             self.assertIn(rule, css)
         dot = self.body.split(".home-mute::before {")[1].split("}")[0]
         self.assertIn("background: #ffffff", dot)                          # bell_band.js bell-highlight fill

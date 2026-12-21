@@ -6,18 +6,22 @@ windows, the UNIQUE(src, boot_id, seq) index for ring tails and coverage.
 
 import threading
 
+from django.db.models import Q
+
 from . import constants as C
 from . import localtime as LT
-from .mapping import ch_label
+from .mapping import ch_label, stroke_bell
 from .models import Event
 from .rings import Ring, Stroke, group_rings, summarise
 
-STROKE_FIELDS = ("src", "boot_id", "seq", "ch", "tick_ms")
+STROKE_FIELDS = ("src", "boot_id", "seq", "ch", "tick_ms", "body")
 TAIL_CHUNK = 500
 
 
 def _strokes(src):
-    qs = Event.objects.filter(type=C.TYPE_STROKE, ch__isnull=False)
+    qs = Event.objects.filter(type=C.TYPE_STROKE).filter(
+        Q(ch__isnull=False) | Q(body__bell__isnull=False)
+    )
     return qs.filter(src=src) if src else qs
 
 
@@ -25,14 +29,14 @@ def strokes_between(src, start_ms, end_ms):
     """Strokes with wall time in [start_ms, end_ms).  Unsynced strokes
     (utc_ms null) are placed by their received time."""
     synced = _strokes(src).filter(utc_ms__gte=start_ms, utc_ms__lt=end_ms)
-    for row in synced.values_list(*STROKE_FIELDS, "utc_ms"):
-        yield Stroke(*row)
+    for src_, boot_id, seq, ch, tick_ms, body, utc_ms in synced.values_list(*STROKE_FIELDS, "utc_ms"):
+        yield Stroke(src_, boot_id, seq, ch, tick_ms, utc_ms, stroke_bell(body))
     unsynced = _strokes(src).filter(
         utc_ms__isnull=True,
         received_at__gte=LT.UNIX_EPOCH + start_ms * LT.ONE_MS,
         received_at__lt=LT.UNIX_EPOCH + end_ms * LT.ONE_MS)
-    for row in unsynced.values_list(*STROKE_FIELDS, "received_at"):
-        yield Stroke(*row[:-1], LT.dt_to_ms(row[-1]))
+    for src_, boot_id, seq, ch, tick_ms, body, received_at in unsynced.values_list(*STROKE_FIELDS, "received_at"):
+        yield Stroke(src_, boot_id, seq, ch, tick_ms, LT.dt_to_ms(received_at), stroke_bell(body))
 
 
 def _extend_tail(ring, gap_ms):
@@ -41,8 +45,7 @@ def _extend_tail(ring, gap_ms):
     later = (_strokes(ring.src).filter(boot_id=ring.boot_id, seq__gt=ring.last.seq)
              .order_by("seq").values_list(*STROKE_FIELDS, "utc_ms", "received_at"))
     for row in later.iterator(chunk_size=TAIL_CHUNK):
-        utc, received = row[-2], row[-1]
-        s = Stroke(*row[:-2], utc if utc is not None else LT.dt_to_ms(received))
+        s = _stroke_from(row)
         if not ring.continues(s, gap_ms):
             return
         ring.strokes.append(s)
@@ -108,8 +111,7 @@ def ring_from(src, boot_id, first_seq, gap_ms=C.RING_GAP_MS):
             .order_by("seq").values_list(*STROKE_FIELDS, "utc_ms", "received_at"))
     ring = None
     for row in rows.iterator(chunk_size=TAIL_CHUNK):
-        utc, received = row[-2], row[-1]
-        s = Stroke(*row[:-2], utc if utc is not None else LT.dt_to_ms(received))
+        s = _stroke_from(row)
         if ring is None:
             if s.seq != first_seq:
                 return None
@@ -122,17 +124,23 @@ def ring_from(src, boot_id, first_seq, gap_ms=C.RING_GAP_MS):
 
 
 def _stroke_from(row):
-    utc, received = row[-2], row[-1]
-    return Stroke(*row[:-2], utc if utc is not None else LT.dt_to_ms(received))
+    src_, boot_id, seq, ch, tick_ms, body, utc, received = row
+    return Stroke(src_, boot_id, seq, ch, tick_ms,
+                  utc if utc is not None else LT.dt_to_ms(received),
+                  stroke_bell(body))
 
 
-def _prev_tick(e):
-    """tick_ms of the previous stroke on the same src/boot/ch (bounded scan
-    of the UNIQUE(src, boot_id, seq) index), or None."""
-    return (_strokes(e.src)
-            .filter(boot_id=e.boot_id, ch=e.ch, seq__lt=e.seq,
-                    seq__gte=e.seq - C.LIVE_PREV_SEQ_SPAN)
-            .order_by("-seq").values_list("tick_ms", flat=True).first())
+def _prev_tick(e, bell=None):
+    """tick_ms of the previous stroke on the same src/boot/ch (or bell when
+    ch is None), bounded scan of the UNIQUE(src, boot_id, seq) index, or None."""
+    qs = (_strokes(e.src)
+          .filter(boot_id=e.boot_id, seq__lt=e.seq,
+                  seq__gte=e.seq - C.LIVE_PREV_SEQ_SPAN))
+    if e.ch is not None:
+        qs = qs.filter(ch=e.ch)
+    else:
+        qs = qs.filter(ch__isnull=True, body__bell=bell)
+    return qs.order_by("-seq").values_list("tick_ms", flat=True).first()
 
 
 def stroke_intervals(rows, gap_ms=C.RING_GAP_MS):
@@ -141,11 +149,14 @@ def stroke_intervals(rows, gap_ms=C.RING_GAP_MS):
     rows: Event objects, oldest first."""
     prev, out = {}, {}
     for e in rows:
-        if e.type != C.TYPE_STROKE or e.ch is None:
+        if e.type != C.TYPE_STROKE:
             continue
-        k = (e.src, e.boot_id, e.ch)
+        bell = stroke_bell(e.body)
+        if e.ch is None and bell is None:
+            continue
+        k = (e.src, e.boot_id, e.ch) if e.ch is not None else (e.src, e.boot_id, None, bell)
         if k not in prev:
-            prev[k] = _prev_tick(e)
+            prev[k] = _prev_tick(e, bell)
         d = None if prev[k] is None else e.tick_ms - prev[k]
         out[e.id] = d if d is not None and 0 <= d <= gap_ms else None
         prev[k] = e.tick_ms
