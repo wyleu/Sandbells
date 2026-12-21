@@ -444,3 +444,21 @@ class Page(TestCase):
         r = self.client.get(reverse("farm_heads") + "?via=serial")
         self.assertEqual(r.status_code, 200)
         self.assertIn("csrftoken", r.cookies)
+
+
+class ThrBigStepCommands(SimpleTestCase):
+    """The threshold's big (10 %) steps, align "thr10" (sandswing tune.THR_BIG_STEP_PCT)."""
+
+    def test_check_lets_thr10_through(self):
+        ok = serialheads.check_command
+        self.assertEqual(ok({"cmd": "align", "ch": 1, "thr10": 1}), b'{"cmd":"align","ch":1,"thr10":1}')
+        self.assertEqual(ok({"cmd": "align", "ch": 2, "thr10": -1}), b'{"cmd":"align","ch":2,"thr10":-1}')
+        for bad in ({"cmd": "align", "ch": 1, "thr10": 10}, {"cmd": "align", "ch": 1, "thr10": 0},
+                    {"cmd": "align", "ch": 1, "thr10": True}, {"cmd": "align", "thr10": 1},
+                    {"cmd": "align", "ch": 17, "thr10": 1}):
+            with self.assertRaises(ValueError, msg=bad):
+                ok(bad)
+
+    def test_thr10_key_and_ack_name_match_sandswing(self):
+        self.assertIn("thr10", C.SERIAL_CMD_KEYS)
+        self.assertEqual(C.HEADS_WHAT[20], "thr10")

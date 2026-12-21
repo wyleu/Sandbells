@@ -459,7 +459,7 @@ SERIAL_CMD_QUEUE_MAX_B = 2048   # bytes waiting for the port; more: dropped (cou
 SERIAL_CMD_NAME = "align"       # sandheads align command
 SERIAL_CMD_BELLMAP = "bellmap"  # Bells page channel->bell + delay_ms command
 SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
-                   "drive10", "laser", "lasers", "bench")             # align_scope._KEYS
+                   "drive10", "thr10", "laser", "lasers", "bench")   # align_scope._KEYS
 SERIAL_CMD_BELLMAP_KEYS = ("cmd", "map", "delay_ms")
 SERIAL_CMD_BELLMAP_SLOTS = 8
 DELAY_MS_MIN = 0
@@ -523,7 +523,7 @@ HEADS_FLAG_SCOPE = 16
 HEADS_WHAT = {1: "thr", 2: "drive", 3: "scope", 4: "bad", 5: "thr_mid",
               # 6-13: the line-up and chatter test (main only)
               14: "drive10", 15: "laser_on", 16: "laser_off", 17: "lasers_on", 18: "lasers_off",
-              19: "bench"}
+              19: "bench", 20: "thr10"}
 HEADS_WHY = {1: "not an active head", 2: "tower not quiet: strokes in progress",
              3: "survey running", 4: "old head has no threshold", 5: "too fast",
              6: "at limit", 7: "laser is off", 8: "laser current over its limit",

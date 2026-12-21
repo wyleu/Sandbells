@@ -611,7 +611,8 @@ test("lasers: two big buttons above the heads send every laser off / on; the ack
   assert.deepEqual(offTabs(r), []);
   assert.equal(allText(r, "allstate"), "");
   assert.equal(laserBtn(c1).textContent, "Turn laser OFF");
-  assert.equal(r.buttons(c1, "+10 %")[0].disabled, false);
+  const big = r.buttons(c1, "+10 %");
+  assert.equal(big[big.length - 1].disabled, false);   // the drive row's (the threshold row has its own)
 });
 
 test("lasers: a refused all-on says why in the gold, nothing changes", () => {
@@ -665,10 +666,11 @@ test("lasers: the laser test heads have the same laser button and 10 % steps", (
   laserBtn(c2).click();
   assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 2, laser: false });
   pressLockOver(r);
-  r.buttons(c2, "−10 %")[0].click();
+  const drvBig = (label) => { const b = r.buttons(c2, label); return b[b.length - 1]; };   // the drive row's
+  drvBig("−10 %").click();
   assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 2, drive10: -1 });
   pressLockOver(r);
-  r.buttons(c2, "+10 %")[0].click();
+  drvBig("+10 %").click();
   assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 2, drive10: 1 });
   s.recv(r.msg("align_ack", { what: "drive10", ch: 2, ok: true, thr: null, drv: 52428, tower: "inactive" }));
   assert.match(r.text(c2, "msg")[0].textContent, /^Laser drive now 80\.0 %/);
@@ -677,7 +679,7 @@ test("lasers: the laser test heads have the same laser button and 10 % steps", (
   assert.deepEqual(row.children.map((e) => e.textContent), ["Laser drive", "−10 %", "−", "+", "+10 %"]);
   // the 10 % steps wait for a quiet tower, like − / +
   s.recv(r.msg("align_ack", { what: "drive10", ch: 2, ok: true, drv: 52428, tower: "active" }));
-  assert.equal(r.buttons(c2, "+10 %")[0].disabled, true);
+  assert.equal(drvBig("+10 %").disabled, true);
 });
 
 test("lasers: the heartbeat's list marks heads off; a fresh ack wins over an older heartbeat", () => {
@@ -1702,4 +1704,35 @@ test("save: over USB the readings and picture still go to Django, not to the Pic
   assert.equal(posts(r).length, before + 1);
   assert.equal(p.body.laser_ma, 4.9);
   assert.equal(p.body.pt_now, 1.18);
+});
+
+test("threshold: the 10 % buttons send thr10, and a thr10 ack reads as a threshold change", () => {
+  const { r, s } = laserRig();
+  const c1 = r.cards()[0];                             // head 1: a new head
+  const row = c1.find((e) => e.className.split(" ")[0] === "pair")[0];
+  assert.deepEqual(row.children.map((e) => e.textContent), ["Threshold", "\u221210 %", "\u2212", "+", "+10 %", "mid"]);
+  r.buttons(c1, "\u221210 %")[0].click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 1, thr10: -1 });
+  pressLockOver(r);
+  r.buttons(c1, "+10 %")[0].click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 1, thr10: 1 });
+  s.recv(r.msg("align_ack", { what: "thr10", ch: 1, ok: true, thr: 39321, drv: 65535, tower: "inactive" }));
+  assert.match(r.text(c1, "msg")[0].textContent, /^Threshold now 60\.0 %.*not saved/);
+  s.recv(r.msg("align_ack", { what: "thr10", ch: 1, ok: false, why: "at limit", thr: 65535, drv: 65535, tower: "inactive" }));
+  assert.match(r.text(c1, "msg")[0].textContent, /^Not changed: at limit/);
+  // the drive row keeps its own 10 % buttons
+  pressLockOver(r);
+  r.buttons(c1, "\u221210 %")[1].click();
+  assert.deepEqual(s.sent.pop(), { cmd: "align", ch: 1, drive10: -1 });
+  // the threshold 10 % buttons wait for a quiet tower, like - / +
+  s.recv(r.msg("align_ack", { what: "thr10", ch: 1, ok: true, thr: 39321, drv: 65535, tower: "active" }));
+  assert.equal(r.buttons(c1, "+10 %")[0].disabled, true);
+  pressLockOver(r);
+  s.recv(r.msg("align_ack", { what: "thr10", ch: 1, ok: true, thr: 39321, drv: 65535, tower: "inactive" }));
+  assert.equal(r.buttons(c1, "+10 %")[0].disabled, false);
+  // an old head has no threshold: its 10 % buttons are greyed too
+  r.tabs()[1].click();
+  const c2 = r.cards()[0];
+  assert.match(c2.className, /lasertest/);             // laser test head: no PT side
+  assert.equal(r.buttons(c2, "\u221210 %")[0].disabled, true);
 });

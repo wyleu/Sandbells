@@ -119,7 +119,7 @@ def check_command(doc):
                 raise ValueError("bad thr_mid")
             out["thr_mid"] = True
         else:
-            for key in ("thr", "drive", "drive10"):
+            for key in ("thr", "drive", "drive10", "thr10"):
                 if key in doc:
                     v = doc[key]
                     if not _int(v) or v not in (-1, 1):

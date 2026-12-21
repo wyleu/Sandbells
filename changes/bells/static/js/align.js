@@ -125,7 +125,7 @@
   var BENCH_TOWER_TEXT = "strokes in progress (tower ignored: bench)";
   var ALL_ACK_MS = 5000;         // a refusal this soon after an all on / off press is about it
   var OFF_WORD = "OFF";
-  var BIG_STEP_LABEL = "10 %";   // sandswing tune.LASER_BIG_STEP_PCT (align "drive10")
+  var BIG_STEP_LABEL = "10 %";   // sandswing tune.LASER_BIG_STEP_PCT / THR_BIG_STEP_PCT (align "drive10" / "thr10")
 
   /* "Save readings and graph": the head recorded in this channel (Django, /heads/), one reading
      and one picture of the graph saved against it.  Needs CFG.heads (channelUrl, captureUrl, recordsUrl). */
@@ -367,7 +367,7 @@
     right.appendChild(r);
 
     var n = el("div", "nudges");
-    card.thrB = pair(card, "thr", "Threshold");
+    card.thrB = pair(card, "thr", "Threshold", "thr10");
     card.midB = el("button", "nudge mid", "mid");
     card.midB.type = "button";
     card.midB.title = "Threshold to mid-range (32768 with the default limits)";
@@ -458,6 +458,7 @@
     var noThr = inList(kind, NO_THRESHOLD);
     var busy = card.locked || !quiet || !active;
     card.thrB.dn.disabled = card.thrB.up.disabled = card.midB.disabled = busy || noThr;
+    card.thrB.bigDn.disabled = card.thrB.bigUp.disabled = busy || noThr;
     // a laser that is off takes no drive change (the Pico says "laser is off")
     card.drvB.dn.disabled = card.drvB.up.disabled = busy || dark;
     card.drvB.bigDn.disabled = card.drvB.bigUp.disabled = busy || dark;
@@ -904,7 +905,7 @@
       onLaserAck(card, b);
       return;
     }
-    var isThr = b.what === "thr" || b.what === "thr_mid";
+    var isThr = b.what === "thr" || b.what === "thr_mid" || b.what === "thr10";
     var name = isThr ? "Threshold" : "Laser drive";
     if (b.ok) {
       setMsg(card, name + " now " + pct(isThr ? b.thr : b.drv) + " (live, not saved)", false);
