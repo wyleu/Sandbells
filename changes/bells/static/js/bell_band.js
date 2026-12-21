@@ -144,7 +144,9 @@
       g.setAttribute("class", "bell-pad");
       g.setAttribute("data-bell", String(d.bell));
       g.setAttribute("transform", "translate(" + d.x + "," + d.y + ")");
-      g.style.cursor = "pointer";
+      if (opts.onPadClick) {
+        g.style.cursor = "pointer";     // only a pad that can be pressed looks clickable
+      }
 
       var fill = document.createElementNS(NS, "circle");
       fill.setAttribute("r", String(mouthR));

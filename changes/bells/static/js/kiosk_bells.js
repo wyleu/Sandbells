@@ -7,7 +7,7 @@
   var KIOSK_WS = "ws://192.168.0.198/ws";  // sandtest rig; the sandswing concentrator is 192.168.0.81
   // var KIOSK_WS = "ws://192.168.0.154/ws";  // sandsense ticks
 
-  // the press movement of one bell's clapper: a pad click, and each stroke from the event feed
+  // the press movement of one bell's clapper: each stroke from the event feed
   function strike(el, bell) {
     BellBand.settleDemo(el, bell);
   }
@@ -35,10 +35,9 @@
     BellBand.draw(el, {
       width: 250,
       height: 250,
-      bells: [1, 2, 3, 4, 5, 6, 7, 8],
-      onPadClick: function (bell) {
-        strike(el, bell);
-      }
+      bells: [1, 2, 3, 4, 5, 6, 7, 8]
+      // no pad click handler: the bell pads are display only (the click was an interface test);
+      // strokes from the event feed still move the struck bell's clapper through strike()
     });
   }
 

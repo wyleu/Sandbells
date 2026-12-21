@@ -34,13 +34,13 @@ class BellMotionPageTests(TestCase):
         self.assertNotIn("bell_motion.css", body)
         self.assertFalse((HERE / "static" / "css" / "bell_motion.css").exists())
 
-    def test_the_feed_and_the_pad_press_use_one_strike_and_it_only_draws(self):
+    def test_the_feed_uses_one_strike_and_it_only_draws(self):
         src = (JS / "kiosk_bells.js").read_text()
         self.assertEqual(src.count("BellBand.settleDemo("), 1)          # only inside strike()
         strike = src.split("function strike(el, bell) {", 1)[1].split("}", 1)[0]
         self.assertEqual(strike.strip(), "BellBand.settleDemo(el, bell);")
         self.assertIn("window.BellMotion.create(el, function (bell) { strike(el, bell); })", src)
-        self.assertRegex(src, r"onPadClick: function \(bell\) \{\s*strike\(el, bell\);\s*\}")
+        self.assertNotIn("onPadClick", src)                              # pads are display only now
         # the press movement draws and nothing else: no socket, request, sound or message
         band = (JS / "bell_band.js").read_text()
         settle = band.split("function settleDemo", 1)[1].split("global.BellBand", 1)[0]

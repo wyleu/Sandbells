@@ -45,132 +45,76 @@
     }
 
 
-    /* Home page: bell circle, centred Mute / Unmute button, and vertical volume
-       slider all fit inside the 250 px #west column (js/home_sound.js). */
+    /* Home page: the bell circle at its full 250 x 250 size (as before the sound
+       controls were added), with a rotary volume knob in its centre whose middle
+       is the Mute / Unmute button (js/home_sound.js). */
     .bell-sound {
       position: relative;
       width: 250px;
     }
     .bell-display {
-      display: flex;
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-between;
+      position: relative;
       width: 250px;
       height: 250px;
-      padding: 4px;
-      gap: 2px;
       box-sizing: border-box;
-      outline: 2px solid #c00;   /* debug — remove later */
-    }
-    .bell-ring-wrap {
-      position: relative;
-      width: 194px;
-      height: 194px;
-      flex: 0 0 194px;
+      outline: 2px solid #c00;   /* debug - remove later */
     }
     #bell-circle {
-      width: 194px;
-      height: 194px;
-      min-width: 194px;
-      min-height: 194px;
+      width: 250px;
+      height: 250px;
+      min-width: 250px;
+      min-height: 250px;
       overflow: visible;
     }
+    /* the knob: 100 px, well inside the ring of bells (their mouths reach in to about 58 px from the centre) */
+    .home-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 100px;
+      height: 100px;
+      margin: -50px 0 0 -50px;
+      border-radius: 50%;
+      z-index: 2;
+      cursor: grab;
+      touch-action: none;        /* a finger turning the knob does not scroll the page */
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .home-knob.is-turning { cursor: grabbing; }
+    .home-knob:focus { outline: none; }
+    .home-knob:focus-visible { outline: 4px solid #1a73e8; outline-offset: 2px; }
+    .home-knob .home-knob-svg {
+      display: block;
+      width: 100px;
+      height: 100px;
+      border: none;              /* style.css puts a white border on every svg */
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+    }
+    /* the pointer: dark slate, bright blue while the mouse is over the knob */
+    .home-knob .knob-pointer { fill: #263238; }
+    .home-knob:hover .knob-pointer,
+    .home-knob.is-turning .knob-pointer { fill: #1a73e8; }
+    /* the mute slash: a bold red line, shown only when muted; the knob stays white */
+    .home-knob .knob-slash { display: none; }
+    .home-knob.is-muted .knob-slash { display: block; }
+    /* the centre press target: the inner circle with the loudspeaker, invisible itself */
     .home-mute {
       position: absolute;
       left: 50%;
       top: 50%;
-      width: 74px;
-      height: 74px;
-      margin: -37px 0 0 -37px;
+      width: 62px;
+      height: 62px;
+      margin: -31px 0 0 -31px;
       padding: 0;
+      border: none;
       border-radius: 50%;
-      border: 3px solid #5a5a5a;
-      background: #f5f5f5;
-      color: #000;
-      font: 700 16px/1 sans-serif;
-      cursor: pointer;
-      z-index: 2;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    }
-    /* a clapper disc with the same white highlight dot as the bells' clappers
-       (bell_band.js bell-highlight: white, upper left of the clapper) */
-    .home-mute::after {
-      content: "";
-      position: absolute;
-      left: 27%;
-      top: 25%;
-      width: 18px;
-      height: 18px;
-      margin: -9px 0 0 -9px;
-      border-radius: 50%;
-      background: #5a5a5a;
-      pointer-events: none;
-    }
-    .home-mute::before {
-      content: "";
-      position: absolute;
-      left: 24%;
-      top: 22%;
-      width: 6px;
-      height: 6px;
-      margin: -3px 0 0 -3px;
-      border-radius: 50%;
-      background: #ffffff;
-      pointer-events: none;
-      z-index: 1;
-    }
-    .home-mute.is-muted::after { background: #e57373; }
-    .home-mute.is-muted {
-      background: #5a1f1f;
-      border-color: #e57373;
-      color: #fff;
-    }
-    .home-mute:focus-visible { outline: 4px solid #1a73e8; outline-offset: 2px; }
-    /* loudspeaker icon (muted: the same with a slash); lower right, clear of the clapper */
-    .home-mute .home-mute-icon {
-      position: absolute;
-      left: 52%;
-      top: 54%;
-      width: 42px;
-      height: 42px;
-      margin: -21px 0 0 -21px;
-      pointer-events: none;
-      border: none;            /* style.css puts a white border on every svg */
-    }
-    .home-mute .icon-sound-off { display: none; }
-    .home-mute.is-muted .icon-sound-on { display: none; }
-    .home-mute.is-muted .icon-sound-off { display: block; }
-    .home-vol {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: space-between;
-      height: 100%;
-      width: 46px;
-      flex: 0 0 46px;
-      padding: 2px 0;
-      box-sizing: border-box;
-    }
-    .home-vol-label, .home-vol-pct {
-      font: 700 14px/1.1 sans-serif;
-      color: #000;
-    }
-    .home-vol-range {
-      -webkit-appearance: slider-vertical;
-      appearance: slider-vertical;
-      writing-mode: vertical-lr;
-      direction: rtl;
-      width: 36px;
-      flex: 1 1 auto;
-      min-height: 0;
-      margin: 4px 0;
+      background: transparent;
       cursor: pointer;
     }
-    .home-vol-range::-webkit-slider-thumb {
-      width: 32px;
-      height: 32px;
-    }
+    .home-mute:focus { outline: none; }
+    .home-mute:focus-visible { outline: 4px solid #1a73e8; outline-offset: -2px; }
     .home-sound-state {
       position: absolute;
       left: 0;
