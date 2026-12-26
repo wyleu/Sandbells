@@ -7,6 +7,8 @@ from django.utils.safestring import mark_safe
 import random
 import socket
 
+from pathlib import Path as PathLib
+
 from urllib.request import urlopen
 from urllib.error import URLError
 
@@ -171,6 +173,15 @@ def farm_status(request, index=0):
         "ws_urls_json": mark_safe(json.dumps(device_urls(inst, "ws")).replace("</", "<\\/")),
         "led_echo_json": farm_led_echo(inst),
     })
+
+
+def serial_status_json(request):
+    p = PathLib("/run/sandbells-ingest/serial_status.json")
+    try:
+        data = json.loads(p.read_text())
+        return JsonResponse(data)
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=404)
 
 
 def farm_led_echo(inst):

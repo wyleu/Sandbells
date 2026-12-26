@@ -86,6 +86,7 @@ urlpatterns = [
     path('api/', include(router.urls)),
     path('api-auth/', include('rest_framework.urls', namespace='rest_framework')),
     path('', views.home, name='root_home'),
+    path("api/serial-status/", views.serial_status_json, name="serial_status"),
     path("api/system-status/", status_views.system_status, name="system_status"),
     path("control/ping/", controls.control_ping, name="control_ping"),
     path("control/<str:name>/", controls.control_action, name="control_action"),

@@ -61,6 +61,13 @@
 {% block main %}
 <div class="bell-map">
   <h1>Bell mapping</h1>
+   <div id="map-status" style="margin:0.6rem 0 1rem; padding:0.6rem 1rem; border:1px solid #555; border-radius:0.4rem; font-family:monospace; font-size:1.25rem;">
+   <div>UID: <span id="map-uid">–</span> &nbsp; Build: <span id="map-build">–</span></div>
+   <div>NVM map: <span id="map-nvm">–</span></div>
+   <div>Live map: <span id="map-live">–</span></div>
+   <div id="map-warning" style="color:#fc6; font-weight:bold; display:none;">Live map differs from NVM
+</div>
+</div>
   <h2>Zynthian sound</h2>
   <div class="sound-bar" id="sound-bar" data-url="{% url 'chime_bells_sound' %}">
     <button type="button" class="sound-mute{% if sound.mute %} is-muted{% endif %}" id="sound-mute"
@@ -131,5 +138,29 @@
   <script src="{% static 'js/midi_vol.js' %}"></script>
   <p class="note">Older mappings are kept; strokes are shown with the mapping that applied at the time.
     Times are {{ tz_name }}.</p>
+<script>
+(function () {
+  var nvmMap = null;
+  function update() {
+    fetch("/api/serial-status/")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var hb = (d.heartbeat || {}).body || {};
+        var el;
+        el = document.getElementById("map-uid"); if (el) el.textContent = hb.uid || "–";
+        el = document.getElementById("map-build"); if (el) el.textContent = hb.build || "–";
+        var live = hb.bm || [];
+        el = document.getElementById("map-live"); if (el) el.textContent = live.join(", ") || "–";
+        if (!nvmMap && live.length) nvmMap = live.slice();
+        el = document.getElementById("map-nvm"); if (el) el.textContent = (nvmMap || []).join(", ") || "–";
+        el = document.getElementById("map-warning");
+        if (el) el.style.display = (nvmMap && live.length && nvmMap.join() !== live.join()) ? "block" : "none";
+      })
+      .catch(function () {});
+  }
+  update();
+  setInterval(update, 3000);
+})();
+</script>
 </div>
 {% endblock %}
