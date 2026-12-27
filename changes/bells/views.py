@@ -101,7 +101,7 @@ def home(request, number=6):
     }
 
     # the Mute / Unmute button and volume slider beside the bell display (js/home_sound.js)
-    context["sound"] = midi_vol.pico_state()
+    context["sound"] = midi_vol.sound_state()
     context["sound_default_percent"] = midi_vol.midi_to_percent(HOME_SOUND_DEFAULT_VOLUME)
 
     return render(request, 'bells/home.html', context)

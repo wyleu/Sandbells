@@ -93,6 +93,11 @@ def _check_midi_vol_command(doc):
         if not isinstance(m, bool):
             raise ValueError("bad mute")
         out["mute"] = m
+    if "force" in doc:
+        f = doc["force"]
+        if not isinstance(f, bool):
+            raise ValueError("bad force")
+        out["force"] = f
     line = json.dumps(out, separators=(",", ":")).encode(C.TEXT_ENCODING)
     if len(line) > C.SERIAL_CMD_MAX_B:
         raise ValueError("too long")

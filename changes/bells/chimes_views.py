@@ -359,7 +359,7 @@ def _bells_page(request, state, status=HTTP_OK):
         "tenor_note": bell_map.NAMES[channel_mapping.BELLS[-1]],
         "usb_channel": bell_map.USB_MIDI_CHANNEL,
         "tz_name": C.DISPLAY_TZ_NAME,
-        "sound": midi_vol.pico_state(),
+        "sound": midi_vol.sound_state(),
         "sound_default_percent": midi_vol.midi_to_percent(SOUND_DEFAULT_VOLUME),
     }, status=status)
 
@@ -376,19 +376,18 @@ def chime_bells_sound(request):
     if request.method not in ("GET", "HEAD", "POST"):
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
     if request.method != "POST":
-        return JsonResponse(dict(midi_vol.pico_state(), ok=True))
+        return JsonResponse(dict(midi_vol.sound_state(), ok=True))
     refused = _local_only(request)
     if refused:
         return refused
     try:
         doc = json.loads(request.body.decode("utf-8"))
-        cmd = midi_vol.command_from_request(doc)
-        ok, why = midi_vol.send(cmd)
+        ok, why, cmd, _saved = midi_vol.apply_request(doc)
     except (ValueError, UnicodeDecodeError) as e:
         return JsonResponse({"ok": False, "error": str(e) or "bad json"}, status=HTTP_BAD_REQUEST)
     if not ok:
         return JsonResponse({"ok": False, "error": why}, status=503)
-    return JsonResponse({"ok": True, "sent": cmd})
+    return JsonResponse({"ok": True, "sent": cmd, "state": midi_vol.sound_state()})
 
 
 def chime_bells(request):

@@ -1,27 +1,24 @@
-"""midi_vol.py -- the Zynthian Sound bar on /chimes/bells/: mute and volume.
+"""midi_vol.py -- Zynthian sound control (home knob and /chimes/bells/ bar).
 
-The page --POST--> Django (this module) --{"cmd":"midi_vol",...}-->
-serialheads.check_command --> ingest_serial --> the Pico's USB data port.
-The Pico sends MIDI CC 102 (mute: 127 muted, 0 not) and CC 7 (channel
-volume, 0 while muted) on its MIDI outputs, 5-pin DIN first, so the
-Zynthian on the DIN cable hears them.  The Pico reports its state back in
-the serial heartbeat as "mv" (volume 0-127) and "mm" (mute), which this
-module reads for the page.
+Sandbells is the canonical owner of the wanted (volume, mute) state once the
+user changes sound from the UI: POST /chimes/bells/sound/ persists it atomically
+to changes/sound_state.json (events.soundstate) and immediately sends
+{"cmd":"midi_vol","volume":V,"mute":M,"force":true} through ingest_serial to the
+Pico.  ingest_serial also re-asserts that canonical state periodically and
+whenever a Pico heartbeat's mv/mm disagrees (e.g. after a Pico or Zynthian
+reboot).
+
+Until the user sets sound from Sandbells, GET /chimes/bells/sound/ falls back
+to the Pico heartbeat's mv/mm and ingest_serial does not override the Pico.
 
 The volume is shown as 0-100 % and sent as MIDI 0-127.
-
-Nothing is stored in the database (no migration): the Pico holds the state
-in RAM until it reboots.
-
-Planned follow-on, not implemented: when the Zynthian is on the LAN, send
-volume and mute straight to its mixer over OSC (UDP port 1370) instead of
-through the Pico's DIN MIDI.
 """
 
 import json
 import logging
 
-from events import serialheads, serialingest
+from events import constants as C
+from events import serialheads, serialingest, soundstate
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +86,39 @@ def send(doc, sock_path=None):
     return True, None
 
 
+def apply_request(doc, status_path=None, state_path=None, sock_path=None):
+    """Parse a POSTed sound change, merge with current canonical / Pico state,
+    persist canonical (volume, mute) atomically, and send a forced midi_vol
+    command to the Pico.  -> (ok, reason, wire_cmd, saved_state).
+    Raises ValueError on bad input (nothing saved or sent)."""
+    parsed = command_from_request(doc)
+    canon = soundstate.load_canonical(path=state_path)
+    pico = pico_state(status_path=status_path) if canon is None else None
+
+    if "volume" in parsed:
+        volume = parsed["volume"]
+    elif canon is not None:
+        volume = canon["volume"]
+    elif pico and pico["available"]:
+        volume = pico["volume"]
+    else:
+        volume = C.SOUND_DEFAULT_VOLUME
+
+    if "mute" in parsed:
+        mute = parsed["mute"]
+    elif canon is not None:
+        mute = canon["mute"]
+    elif pico and pico["available"]:
+        mute = pico["mute"]
+    else:
+        mute = False
+
+    saved = soundstate.save_canonical(volume, mute, path=state_path)
+    wire_cmd = {"cmd": CMD, "volume": volume, "mute": mute, "force": True}
+    ok, why = send(wire_cmd, sock_path=sock_path)
+    return ok, why, wire_cmd, saved
+
+
 def pico_state(status_path=None):
     """The Pico's Zynthian sound from its newest serial heartbeat:
     {"available", "stale", "age_s", "volume", "mute", "percent", "reason"}."""
@@ -107,6 +137,52 @@ def pico_state(status_path=None):
                 "reason": "Pico heartbeat has no sound state yet (update sandswing firmware)"}
     return {"available": True, "stale": stale, "age_s": age_s, "volume": mv, "mute": mm,
             "percent": midi_to_percent(mv), "reason": None}
+
+
+def sound_state(status_path=None, state_path=None):
+    """Canonical sound state for GET /chimes/bells/sound/ and page templates.
+    If canonical state has been saved, returns it (available=True, stale=False)
+    alongside Pico readback and in_sync status.  Otherwise falls back to the
+    Pico heartbeat."""
+    pico = pico_state(status_path=status_path)
+    canon = soundstate.load_canonical(path=state_path)
+    if canon is None:
+        return {
+            "available": pico["available"],
+            "stale": pico["stale"],
+            "canonical": False,
+            "age_s": pico["age_s"],
+            "volume": pico["volume"],
+            "mute": pico["mute"],
+            "percent": pico["percent"],
+            "reason": pico["reason"],
+            "pico_available": pico["available"],
+            "pico_stale": pico["stale"],
+            "pico_volume": pico["volume"],
+            "pico_mute": pico["mute"],
+            "in_sync": bool(pico["available"] and not pico["stale"]),
+        }
+    vol = canon["volume"]
+    mute = canon["mute"]
+    in_sync = bool(
+        pico["available"] and not pico["stale"]
+        and pico["volume"] == vol and pico["mute"] == mute
+    )
+    return {
+        "available": True,
+        "stale": False,
+        "canonical": True,
+        "age_s": pico["age_s"],
+        "volume": vol,
+        "mute": mute,
+        "percent": midi_to_percent(vol),
+        "reason": None if pico["available"] else pico["reason"],
+        "pico_available": pico["available"],
+        "pico_stale": pico["stale"],
+        "pico_volume": pico["volume"],
+        "pico_mute": pico["mute"],
+        "in_sync": in_sync,
+    }
 
 
 def dumps(obj):

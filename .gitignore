@@ -19,3 +19,5 @@ changes/logs/
 changes/media/
 # chime-build output when run inside the repo (tools/chimes/chime-build)
 chime-bundles/
+# Canonical Zynthian volume/mute state (events/soundstate.py)
+sound_state.json

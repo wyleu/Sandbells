@@ -108,7 +108,11 @@
         showMute();
         range.value = String(s.percent);
         showPercent();
-        say("Pico: volume " + s.percent + " %" + (muted ? ", muted" : "") + ".");
+        if (s.canonical && s.in_sync === false) {
+          say("Saved: volume " + s.percent + " %" + (muted ? ", muted" : "") + " (re-syncing Pico).");
+        } else {
+          say("Pico: volume " + s.percent + " %" + (muted ? ", muted" : "") + ".");
+        }
       };
       x.send();
     }

@@ -49,7 +49,7 @@ from collections import deque, namedtuple
 
 from . import constants as C
 from .ingeststatus import IngestStatus, read_ingest_status, write_json_atomic
-from . import serialheads
+from . import serialheads, soundstate
 
 log = logging.getLogger(C.LOGGER_NAME + ".serial")   # under setup_logging()'s handler
 
@@ -475,29 +475,90 @@ def _reopen_after_ms(status):
     return status.stale_ms() * C.SERIAL_REOPEN_STALE * factor
 
 
+class SoundReasserter:
+    """Re-asserts Sandbells' canonical (volume, mute) to the Pico over the serial
+    Outbox every interval_s seconds and immediately (subject to mismatch_cooldown_s)
+    whenever a Pico heartbeat's mv/mm disagrees.  Does nothing until a canonical
+    sound_state.json exists."""
+
+    def __init__(self, interval_s=C.SOUND_REASSERT_INTERVAL_S,
+                 mismatch_cooldown_s=C.SOUND_MISMATCH_COOLDOWN_S,
+                 state_path=None):
+        self.interval_s = interval_s
+        self.mismatch_cooldown_s = mismatch_cooldown_s
+        self.state_path = state_path
+        self._last_sent = None
+        self.sent = 0
+
+    def reset(self):
+        self._last_sent = None
+
+    def _is_mismatch(self, heartbeat, canon):
+        if not isinstance(heartbeat, dict):
+            return False
+        body = heartbeat.get("body")
+        if not isinstance(body, dict):
+            return False
+        mv = body.get("mv")
+        mm = body.get("mm")
+        if isinstance(mv, bool) or not isinstance(mv, int) or not isinstance(mm, bool):
+            return False
+        return mv != canon["volume"] or mm != canon["mute"]
+
+    def step(self, now, heartbeat=None):
+        """Return a checked midi_vol JSON line (bytes) to enqueue on Outbox, or None."""
+        canon = soundstate.load_canonical(path=self.state_path)
+        if canon is None:
+            return None
+        periodic_due = (self._last_sent is None) or ((now - self._last_sent) >= self.interval_s)
+        mismatch_due = (
+            heartbeat is not None
+            and self._is_mismatch(heartbeat, canon)
+            and (self._last_sent is None or (now - self._last_sent) >= self.mismatch_cooldown_s)
+        )
+        if not (periodic_due or mismatch_due):
+            return None
+        try:
+            line = soundstate.build_reassert_line(canon)
+        except ValueError as e:
+            log.warning("sound reassert skipped (invalid state): %s", e)
+            return None
+        self._last_sent = now
+        self.sent += 1
+        return line
+
+
 def serve(source, stop, status, splitter, find=None, idle_s=C.SERIAL_IDLE_S,
           check_s=C.SERIAL_RECONNECT_S, clock=time.monotonic, selector=select.select,
-          inbox=None, outbox=None):
+          inbox=None, outbox=None, reasserter=None):
     """Read lines until stop or Disconnected.  inbox: the page's commands
-    (serialheads.CommandInbox), written to the port through outbox."""
+    (serialheads.CommandInbox), written to the port through outbox.
+    reasserter: SoundReasserter (default one created per serve() call)."""
     checked = clock()
     opened = last_good = clock()
     good = status.serial["good"]
     outbox = outbox if outbox is not None else Outbox()
+    reasserter = reasserter if reasserter is not None else SoundReasserter()
     while not stop.is_set():
         watch = [source] + ([inbox] if inbox is not None else [])
         try:
             ready, _, _ = selector(watch, [], [], idle_s)
         except (OSError, ValueError) as e:
             raise Disconnected("select: %s" % e)
+        got_hb = False
         if source in ready:
             for raw in splitter.feed(source.read()):
                 if status.line(raw, splitter):
+                    got_hb = True
                     log.debug("heartbeat seq %s", status.doc["heartbeat"].get(C.F_SEQ))
         if inbox is not None and inbox in ready:
             refused = inbox.refused
             ok, dropped = outbox.add(inbox.take())
             status.heads.relayed(ok, dropped, inbox.refused - refused)
+        hb = status.doc.get("heartbeat") if got_hb else None
+        reassert_line = reasserter.step(clock(), heartbeat=hb)
+        if reassert_line is not None:
+            outbox.add([reassert_line])
         if outbox.buf:
             outbox.flush(source)
         if status.serial["good"] != good:

@@ -21,6 +21,7 @@ class HomeSoundTests(TestCase):
         # Isolate from any live /run/sandbells-ingest/serial_status.json on a Pi.
         p = mock.patch.dict(os.environ, {
             EC.SERIAL_STATUS_ENV: os.path.join(tempfile.gettempdir(), "no-such-serial-status-home-sound.json"),
+            EC.SOUND_STATE_ENV: os.path.join(tempfile.gettempdir(), "no-such-sound-state-home-sound.json"),
         })
         p.start()
         self.addCleanup(p.stop)
@@ -116,7 +117,8 @@ class HomeSoundMutedTests(TestCase):
         state = {"available": True, "stale": False, "age_s": 1.0, "volume": 100,
                  "mute": True, "percent": 79, "reason": None}
         with mock.patch.dict(os.environ, {
-                EC.SERIAL_STATUS_ENV: os.path.join(tempfile.gettempdir(), "no-such-serial-status-home-sound.json")}):
+                EC.SERIAL_STATUS_ENV: os.path.join(tempfile.gettempdir(), "no-such-serial-status-home-sound.json"),
+                EC.SOUND_STATE_ENV: os.path.join(tempfile.gettempdir(), "no-such-sound-state-home-sound.json")}):
             with mock.patch("bells.midi_vol.pico_state", return_value=state):
                 body = self.client.get("/").content.decode("utf-8")
         knob = body.split('id="home-knob"')[1].split(">")[0]

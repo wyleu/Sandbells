@@ -463,7 +463,16 @@ SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
                    "drive10", "thr10", "laser", "lasers", "bench")   # align_scope._KEYS
 SERIAL_CMD_BELLMAP_KEYS = ("cmd", "map", "delay_ms")
 SERIAL_CMD_MIDI_VOL = "midi_vol"  # Zynthian sound: volume (CC 7) and mute (CC 102) from the Pico
-SERIAL_CMD_MIDI_VOL_KEYS = ("cmd", "volume", "mute")
+SERIAL_CMD_MIDI_VOL_KEYS = ("cmd", "volume", "mute", "force")
+
+# Canonical Zynthian sound state (volume 0..127, mute bool) persisted by Sandbells
+# beside db.sqlite3 (changes/sound_state.json, owned by sandbells:sandbells, survives
+# reboots) and continuously re-asserted to the Pico by ingest_serial.
+SOUND_STATE_FILENAME = "sound_state.json"
+SOUND_STATE_ENV = "SANDBELLS_SOUND_STATE"
+SOUND_DEFAULT_VOLUME = 100          # sandswing midi_ports.MIDI_VOLUME_DEFAULT
+SOUND_REASSERT_INTERVAL_S = 15.0    # periodic forced midi_vol re-assert while serial connected
+SOUND_MISMATCH_COOLDOWN_S = 3.0     # min gap between immediate mismatch-triggered re-asserts
 MIDI_CC_MAX = 127               # volume is a 7-bit MIDI controller value
 SERIAL_CMD_BELLMAP_SLOTS = 8
 DELAY_MS_MIN = 0
