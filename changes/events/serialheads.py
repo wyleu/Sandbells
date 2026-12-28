@@ -148,6 +148,19 @@ def _check_patch_guide_command(doc):
     return line
 
 
+def _check_test_strike_command(doc):
+    """{"cmd":"test_strike","ch":k}: one test stroke on channel k (1..8), from the
+    Bells page Ring button."""
+    for k in doc:
+        if k not in C.SERIAL_CMD_TEST_STRIKE_KEYS:
+            raise ValueError("unknown key %r" % str(k)[:20])
+    ch = doc.get("ch")
+    if not _int(ch) or not 1 <= ch <= C.SERIAL_CMD_TEST_STRIKE_MAX_CH:
+        raise ValueError("bad channel")
+    return json.dumps({"cmd": C.SERIAL_CMD_TEST_STRIKE, "ch": ch},
+                      separators=(",", ":")).encode(C.TEXT_ENCODING)
+
+
 def check_command(doc):
     """A page command (parsed JSON) -> its line (bytes, no newline), built
     from the checked fields only.  ValueError(reason) if it is not one."""
@@ -159,6 +172,8 @@ def check_command(doc):
         return _check_midi_vol_command(doc)
     if doc.get("cmd") == C.SERIAL_CMD_PATCH_GUIDE:
         return _check_patch_guide_command(doc)
+    if doc.get("cmd") == C.SERIAL_CMD_TEST_STRIKE:
+        return _check_test_strike_command(doc)
     if doc.get("cmd") != C.SERIAL_CMD_NAME:
         raise ValueError("not an align command")
     for k in doc:

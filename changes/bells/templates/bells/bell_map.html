@@ -47,6 +47,30 @@
   .pb-unplug { position: absolute; right: 0.2rem; bottom: 0.1rem; width: 1.7rem; height: 1.7rem; border-radius: 50%;
                border: 2px solid #aab0b5; background: #1f2225; color: #fff; font-size: 1rem; line-height: 1;
                cursor: pointer; padding: 0; }
+  /* Per-channel controls: Unplug | tick (accept) | Ring.  One compact row per channel. */
+  .pb-col { position: relative; min-width: 0; }
+  /* below the jack, which hangs 0.9rem under its socket; Unplug on its own line so the
+     word fits in one of 8 columns, tick and Ring side by side under it */
+  .pb-ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem; margin: 1.6rem 0 0.5rem; }
+  .pb-ctl button { min-width: 0; height: 2.3rem; padding: 0 0.1rem; border-radius: 0.4rem;
+                   border: 2px solid #6b7177; background: #3a3f44; color: #f2f4f5; font-weight: 700;
+                   font-size: 1rem; line-height: 1; cursor: pointer; white-space: nowrap; }
+  .pb-ctl .pb-c-unplug { grid-column: 1 / span 2; }
+  .pb-ctl button:disabled { opacity: 0.35; cursor: default; }
+  .pb-ctl .pb-c-tick { font-size: 1.4rem; }
+  .pb-ctl .pb-c-tick.waiting { background: #f1c40f; border-color: #fff3b0; color: #1c1c1c; opacity: 1; }
+  .pb-ctl .pb-c-ring.rang { background: #2ecc71; border-color: #d5f5e3; color: #0d2b18; }
+  .pb-ctl .pb-c-ring.failed { background: #c0392b; border-color: #f5b7b1; color: #fff; }
+  /* Awaiting replug: the mimic LED blinks in the guide colour (opacity only, light on a Pi 3),
+     and the socket gets a dashed amber outline and a "Plug?" badge. */
+  .pb-led.guiding { background: var(--guide, #f1c40f) !important; }
+  .pb-led.guiding.off { opacity: 0.15; }
+  .pb-sock.guiding { outline: 3px dashed #f1c40f; outline-offset: -3px; }
+  .pb-plugq { position: absolute; top: 0.1rem; right: 0.2rem; background: #f1c40f; color: #1c1c1c;
+              font-size: 0.8rem; font-weight: 800; border-radius: 0.3rem; padding: 0.05rem 0.3rem; }
+  .pb-plugq[hidden] { display: none; }
+  /* display:flex on the jack beat the hidden attribute, so an unplugged jack stayed drawn */
+  .pb-jack[hidden], .pb-empty[hidden], .pb-unplug[hidden] { display: none; }
   .pb-lane { position: relative; height: 13rem; }
   .pb-lane svg { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% + 2.2rem); pointer-events: none; overflow: visible; }
   .pb-bells { align-items: start; margin-top: -2.2rem; position: relative; }
@@ -94,7 +118,7 @@
   <form method="post" id="patchbay-form" action="{% url 'chime_bells' %}">{% csrf_token %}
   <input type="hidden" name="patchbay" value="1">
   <input type="hidden" name="{{ version_field }}" value="{{ pb_version }}">
-  <div class="pb" id="patchbay">
+  <div class="pb" id="patchbay" data-guide-clear-url="{% url 'chime_bells_guide_clear' %}" data-ring-url="{% url 'chime_bells_ring' %}">
     <div class="pb-strip">
       <div class="pb-stat"><span class="pb-live" id="pb-live" title="USB LED echo"></span>
         Concentrator <span id="pb-uid">–</span> · <span id="pb-nch">8</span> ch · <span id="pb-usb">USB –</span></div>
@@ -109,6 +133,7 @@
     <div class="pb-lab">Concentrator channels</div>
     <div class="pb-grid pb-rack" id="pb-rack">
       {% for s in pb_sockets %}
+      <div class="pb-col" data-ch="{{ s.ch }}">
       <div class="pb-sock" data-ch="{{ s.ch }}" id="pb-sock-{{ s.ch }}">
         <span class="pb-led" id="pb-led-{{ s.ch }}"></span>
         <div class="pb-ch">CH {{ s.ch }}</div>
@@ -117,6 +142,16 @@
         <span class="pb-empty" id="pb-empty-{{ s.ch }}">Empty</span>
         <button type="button" class="pb-unplug" data-unplug="{{ s.ch }}" id="pb-unplug-{{ s.ch }}"
                 title="Unplug CH {{ s.ch }}" aria-label="Unplug CH {{ s.ch }}" hidden>&times;</button>
+        <span class="pb-plugq" id="pb-plugq-{{ s.ch }}" title="Waiting for the plug to be pulled and put back" hidden>Plug?</span>
+      </div>
+        <div class="pb-ctl" id="pb-ctl-{{ s.ch }}">
+          <button type="button" class="pb-c-unplug" data-unplug="{{ s.ch }}" id="pb-cunplug-{{ s.ch }}"
+                  title="Unplug the bell on CH {{ s.ch }}" aria-label="Unplug channel {{ s.ch }}">Unplug</button>
+          <button type="button" class="pb-c-tick" data-accept="{{ s.ch }}" id="pb-accept-{{ s.ch }}"
+                  title="Accept / clear replug flash" aria-label="Accept channel {{ s.ch }}" disabled>&#10003;</button>
+          <button type="button" class="pb-c-ring" data-ring="{{ s.ch }}" id="pb-ring-{{ s.ch }}"
+                  title="Ring a test strike on CH {{ s.ch }}" aria-label="Ring channel {{ s.ch }}">Ring</button>
+        </div>
       </div>
       {% endfor %}
     </div>

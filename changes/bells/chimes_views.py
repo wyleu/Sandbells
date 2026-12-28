@@ -418,21 +418,73 @@ def _patchbay_save(request):
     return redirect("chime_bells")
 
 
+def _json_body(request):
+    """The request's JSON object, or {} for an empty body.  ValueError if not an object."""
+    try:
+        raw = request.body
+    except Exception:          # RawPostDataException: a form POST already read the stream
+        return {}
+    if not raw:
+        return {}
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("expected a JSON object")
+    return doc
+
+
+def _channel_arg(doc):
+    """doc["channel"] -> int 1..8.  ValueError otherwise."""
+    ch = doc.get("channel")
+    if isinstance(ch, bool) or not isinstance(ch, int) or ch not in patchbay.CHANNELS:
+        raise ValueError("channel must be a whole number 1 to 8")
+    return ch
+
+
 @require_POST
 def chime_bells_guide_clear(request):
-    """POST /chimes/bells/guide-clear/ (LAN only): stop every awaiting-replug flash,
+    """POST /chimes/bells/guide-clear/ (LAN only): stop awaiting-replug flashes.
+    JSON {"channel": k} (the channel's tick): clear only channel k,
+    {"cmd":"patch_guide","clear":[k]} to the concentrator.
+    Empty body, {} or the Clear flash form: every flash,
     {"cmd":"patch_guide","guides":{}} to the concentrator."""
     refused = _local_only(request)
     if refused:
         return refused
-    ok, why = patchbay.clear_all_guides()
     if request.POST.get("back"):
+        ok, why = patchbay.clear_all_guides()
         if ok:
             messages.success(request, "Flash cleared.")
         else:
             messages.warning(request, "Flash cleared here, but not sent to the concentrator (%s)." % why)
         return redirect("chime_bells")
-    return JsonResponse({"ok": ok, "error": why, "guides": {}})
+    try:
+        doc = _json_body(request)
+        ch = _channel_arg(doc) if "channel" in doc else None
+    except (ValueError, UnicodeDecodeError) as e:
+        return JsonResponse({"ok": False, "error": str(e) or "bad json"}, status=HTTP_BAD_REQUEST)
+    if ch is None:
+        ok, why = patchbay.clear_all_guides()
+        return JsonResponse({"ok": ok, "error": why, "guides": {}})
+    ok, why = patchbay.clear_guide(ch)
+    return JsonResponse({"ok": ok, "error": why, "channel": ch, "guides": patchbay.guides_load()})
+
+
+@require_POST
+def chime_bells_ring(request):
+    """POST /chimes/bells/ring/ (LAN only), JSON {"channel": k} 1..8: one test strike on
+    channel k, {"cmd":"test_strike","ch":k} to the concentrator through ingest_serial."""
+    refused = _local_only(request)
+    if refused:
+        return refused
+    try:
+        ch = _channel_arg(_json_body(request))
+    except (ValueError, UnicodeDecodeError) as e:
+        return JsonResponse({"ok": False, "error": str(e) or "bad json"}, status=HTTP_BAD_REQUEST)
+    ok, why = patchbay.send_test_strike(ch)
+    if not ok:
+        return JsonResponse({"ok": False, "channel": ch,
+                             "error": "concentrator not reached (%s)" % why}, status=503)
+    return JsonResponse({"ok": True, "channel": ch})
 
 
 def chime_bells(request):

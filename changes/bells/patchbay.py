@@ -289,6 +289,27 @@ def send_guides(guides, cleared=(), sock_path=None):
     return ok, why
 
 
+def clear_guide(ch, sock_path=None):
+    """Clear one channel's awaiting-replug flash: {"cmd":"patch_guide","clear":[ch]} to the
+    concentrator, and drop it from the guides file.  -> (ok, why)."""
+    ok, why = send_doc({"cmd": EC.SERIAL_CMD_PATCH_GUIDE, "clear": [ch]}, sock_path)
+    active = guides_load()
+    active.pop(str(ch), None)
+    guides_store(active)
+    return ok, why
+
+
+def send_test_strike(ch, sock_path=None):
+    """Ring button: {"cmd":"test_strike","ch":k} to the concentrator.  -> (ok, why)."""
+    try:
+        line = serialheads.check_command({"cmd": EC.SERIAL_CMD_TEST_STRIKE, "ch": ch})
+        serialheads.send_command(line, path=sock_path)
+    except (OSError, ValueError) as e:
+        log.warning("test_strike send failed: %s", e)
+        return False, str(e)
+    return True, None
+
+
 def clear_all_guides(sock_path=None):
     ok, why = send_doc({"cmd": EC.SERIAL_CMD_PATCH_GUIDE, "guides": {}}, sock_path)
     guides_store({})

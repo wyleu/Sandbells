@@ -469,6 +469,9 @@ SERIAL_CMD_MIDI_VOL_KEYS = ("cmd", "volume", "mute", "force")
 SERIAL_CMD_PATCH_GUIDE = "patch_guide"   # Bells page patchbay: flash a channel LED in the bell/lead colour until replugged
 SERIAL_CMD_PATCH_GUIDE_KEYS = ("cmd", "guides", "clear")
 SERIAL_CMD_PATCH_GUIDE_MAX_CH = 8
+SERIAL_CMD_TEST_STRIKE = "test_strike"   # Bells page patchbay: Ring button, one test stroke on a channel
+SERIAL_CMD_TEST_STRIKE_KEYS = ("cmd", "ch")
+SERIAL_CMD_TEST_STRIKE_MAX_CH = 8
 SERIAL_CMD_RGB_MAX = 255
 
 # Canonical Zynthian sound state (volume 0..127, mute bool) persisted by Sandbells

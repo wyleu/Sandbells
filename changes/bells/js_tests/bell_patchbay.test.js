@@ -99,3 +99,64 @@ test("state functions do not change the state they are given", () => {
   PB.patch(b, 8, 2); PB.unplug(b, 1); PB.setHead(b, 2, 3); PB.oneToOne(b);
   assert.equal(JSON.stringify(b), before);
 });
+
+function sameJson(a, b) { assert.equal(JSON.stringify(a), JSON.stringify(b)); }
+
+test("channel Unplug removes the bell on that channel and leaves the others", () => {
+  const PB = load();
+  const s = PB.unplugChannel(base(), 3);     // bell 5 is on CH 3
+  assert.equal(s.chan[5], null);
+  assert.equal(PB.bellOn(s, 3), null);
+  assert.equal(s.chan[1], 1);
+  assert.equal(s.chan[4], 2);
+});
+
+test("channel Unplug on an empty channel changes nothing", () => {
+  const PB = load();
+  const b = base();
+  assert.ok(PB.same(PB.unplugChannel(b, 6), b));
+  assert.equal(JSON.stringify(b), JSON.stringify(base()));
+});
+
+function leds(states, live = true) {
+  const panel = states.map(() => [10, 20, 30]);
+  return { live, panel, panel_state: states };
+}
+
+test("tick (accept): a channel stops guiding once cleared from the guides", () => {
+  const guides = { 2: { rgb: [1, 2, 3], seen: true }, 5: { rgb: [4, 5, 6], seen: false } };
+  delete guides[2];                           // what the tick does before posting
+  sameJson(Object.keys(guides), ["5"]);
+});
+
+test("LED echo state patch_guide starts or keeps a channel guiding, in the echoed colour", () => {
+  const PB = load();
+  const guides = {};
+  const st = ["link", "empty", "patch_guide", "empty", "empty", "empty", "empty", "empty", "empty", "beat"];
+  sameJson(PB.followLeds(guides, leds(st)), []);
+  sameJson(Object.keys(guides), ["2"]);
+  assert.equal(guides[2].seen, true);
+  sameJson(guides[2].rgb, [10, 20, 30]);
+});
+
+test("a channel seen guiding and then not guiding was replugged: cleared", () => {
+  const PB = load();
+  const guides = { 2: { rgb: [1, 2, 3], seen: false }, 5: { rgb: [4, 5, 6], seen: false } };
+  const on = ["link", "empty", "patch_guide", "empty", "empty", "patch_guide", "empty", "empty", "empty", "beat"];
+  PB.followLeds(guides, leds(on));
+  const off = ["link", "empty", "head_new", "empty", "empty", "patch_guide", "empty", "empty", "empty", "beat"];
+  sameJson(PB.followLeds(guides, leds(off)), [2]);
+  sameJson(Object.keys(guides), ["5"]);
+});
+
+test("a guide the Pico has not echoed yet is kept; a dead echo changes nothing", () => {
+  const PB = load();
+  const guides = { 4: { rgb: [1, 2, 3], seen: false } };
+  const st = ["link", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "beat"];
+  sameJson(PB.followLeds(guides, leds(st)), []);
+  sameJson(Object.keys(guides), ["4"]);
+  guides[4].seen = true;
+  sameJson(PB.followLeds(guides, { live: false, panel: null, panel_state: null }), []);
+  sameJson(PB.followLeds(guides, { live: true, panel: [[0, 0, 0]], panel_state: null }), []);
+  sameJson(Object.keys(guides), ["4"]);
+});

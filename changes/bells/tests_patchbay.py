@@ -2,6 +2,7 @@
 patching, bell_map push and patch_guide flashes, guide-clear, and 3..10 LED echo lines."""
 
 import json
+import re
 import os
 import tempfile
 from datetime import datetime, timezone as dt_timezone
@@ -287,3 +288,123 @@ class LedEchoLengthTests(TestCase):
         p = [[0, 0, 24]] + [[24, 12, 0]] * 8 + [[40, 0, 0]]
         st.line(json.dumps({"t": "led", "n": 7, "p": p, "s": ["x"] * 10}).encode())
         self.assertEqual(st.leds.doc["panel"], p)
+
+
+class ChannelControlsTests(GuideFileMixin, TestCase):
+    """Unplug / tick / Ring on each channel: per-channel guide-clear, ring (test_strike),
+    and the three buttons in the page."""
+
+    def setUp(self):
+        super().setUp()
+        self.clear_url = reverse("chime_bells_guide_clear")
+        self.ring_url = reverse("chime_bells_ring")
+
+    def post_json(self, url, doc=None, send=None, **extra):
+        sent = []
+
+        def fake_send(line, path=None):
+            sent.append(json.loads(line.decode()))
+            return True
+        body = "" if doc is None else (doc if isinstance(doc, str) else json.dumps(doc))
+        with mock.patch("events.serialheads.send_command", side_effect=send or fake_send):
+            r = self.client.post(url, body, content_type="application/json", **extra)
+        return r, sent
+
+    def test_page_has_unplug_tick_and_ring_for_every_channel(self):
+        body = self.client.get(reverse("chime_bells")).content.decode()
+        for ch in range(1, 9):
+            self.assertIn('id="pb-cunplug-%d"' % ch, body)
+            self.assertIn('aria-label="Unplug channel %d"' % ch, body)
+            self.assertIn('id="pb-accept-%d"' % ch, body)
+            self.assertIn('aria-label="Accept channel %d"' % ch, body)
+            self.assertIn('id="pb-ring-%d"' % ch, body)
+            self.assertIn('aria-label="Ring channel %d"' % ch, body)
+            self.assertIn('id="pb-plugq-%d"' % ch, body)
+        self.assertEqual(body.count('class="pb-c-tick"'), 8)
+        self.assertEqual(body.count(">&#10003;</button>"), 8)
+        self.assertEqual(body.count(">Unplug</button>"), 8)
+        self.assertEqual(body.count(">Ring</button>"), 8)
+        self.assertIn('data-ring-url="/chimes/bells/ring/"', body)
+        self.assertIn('data-guide-clear-url="/chimes/bells/guide-clear/"', body)
+
+    def test_page_data_carries_active_guides_for_the_flash_on_load(self):
+        patchbay.guides_store({"2": [214, 48, 49]})
+        body = self.client.get(reverse("chime_bells")).content.decode()
+        m = re.search(r'<script id="patchbay-data" type="application/json">(.*?)</script>', body, re.S)
+        self.assertEqual(json.loads(m.group(1))["guides"], {"2": [214, 48, 49]})
+
+    def test_tick_clears_only_its_channel(self):
+        patchbay.guides_store({"2": [1, 2, 3], "5": [4, 5, 6]})
+        r, sent = self.post_json(self.clear_url, {"channel": 2})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(r.json()["channel"], 2)
+        self.assertEqual(sent, [{"cmd": "patch_guide", "clear": [2]}])
+        self.assertEqual(patchbay.guides_load(), {"5": [4, 5, 6]})
+        self.assertEqual(r.json()["guides"], {"5": [4, 5, 6]})
+
+    def test_empty_body_or_no_channel_still_clears_every_guide(self):
+        for doc in (None, {}, ""):
+            patchbay.guides_store({"2": [1, 2, 3], "5": [4, 5, 6]})
+            r, sent = self.post_json(self.clear_url, doc)
+            self.assertEqual(r.status_code, 200, doc)
+            self.assertEqual(sent, [{"cmd": "patch_guide", "guides": {}}], doc)
+            self.assertEqual(patchbay.guides_load(), {}, doc)
+
+    def test_tick_with_a_bad_channel_is_refused(self):
+        patchbay.guides_store({"2": [1, 2, 3]})
+        for doc in ({"channel": 0}, {"channel": 9}, {"channel": "2"}, {"channel": True},
+                    {"channel": None}, [2], "{bad"):
+            r, sent = self.post_json(self.clear_url, doc)
+            self.assertEqual(r.status_code, 400, doc)
+            self.assertEqual(sent, [], doc)
+        self.assertEqual(patchbay.guides_load(), {"2": [1, 2, 3]})
+
+    def test_tick_from_outside_the_lan_is_refused(self):
+        r, sent = self.post_json(self.clear_url, {"channel": 2}, REMOTE_ADDR=NOT_LOCAL)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(sent, [])
+
+    def test_tick_clears_here_even_if_the_concentrator_is_not_reached(self):
+        patchbay.guides_store({"2": [1, 2, 3]})
+        r, _ = self.post_json(self.clear_url, {"channel": 2},
+                              send=mock.Mock(side_effect=OSError("no socket")))
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json()["ok"])
+        self.assertEqual(patchbay.guides_load(), {})
+
+    def test_ring_sends_a_test_strike_on_that_channel(self):
+        r, sent = self.post_json(self.ring_url, {"channel": 3})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"ok": True, "channel": 3})
+        self.assertEqual(sent, [{"cmd": "test_strike", "ch": 3}])
+
+    def test_ring_with_a_bad_channel_is_refused(self):
+        for doc in ({"channel": 0}, {"channel": 9}, {"channel": "3"}, {"channel": 3.0},
+                    {"channel": False}, {}, "{bad", None):
+            r, sent = self.post_json(self.ring_url, doc)
+            self.assertEqual(r.status_code, 400, doc)
+            self.assertFalse(r.json()["ok"])
+            self.assertEqual(sent, [], doc)
+
+    def test_ring_when_the_ingest_socket_is_missing_is_503(self):
+        r, _ = self.post_json(self.ring_url, {"channel": 3},
+                              send=mock.Mock(side_effect=FileNotFoundError("no socket")))
+        self.assertEqual(r.status_code, 503)
+        self.assertFalse(r.json()["ok"])
+        self.assertIn("not reached", r.json()["error"])
+
+    def test_ring_get_is_405_and_outside_lan_is_403(self):
+        self.assertEqual(self.client.get(self.ring_url).status_code, 405)
+        r, sent = self.post_json(self.ring_url, {"channel": 3}, REMOTE_ADDR=NOT_LOCAL)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(sent, [])
+
+    def test_test_strike_passes_the_inbox_check_and_bad_ones_do_not(self):
+        self.assertEqual(json.loads(serialheads.check_command({"cmd": "test_strike", "ch": 8}).decode()),
+                         {"cmd": "test_strike", "ch": 8})
+        for doc in ({"cmd": "test_strike"}, {"cmd": "test_strike", "ch": 0},
+                    {"cmd": "test_strike", "ch": 9}, {"cmd": "test_strike", "ch": "3"},
+                    {"cmd": "test_strike", "ch": True}, {"cmd": "test_strike", "ch": 3, "x": 1}):
+            with self.assertRaises(ValueError, msg=doc):
+                serialheads.check_command(doc)

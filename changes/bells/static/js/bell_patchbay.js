@@ -68,8 +68,43 @@
     return JSON.stringify([a.chan, a.head, a.lead]) === JSON.stringify([b.chan, b.head, b.lead]);
   }
 
+  /* Unplug whatever bell is on channel ch (the channel's Unplug button). */
+  function unplugChannel(state, ch) {
+    var b = bellOn(state, ch);
+    return b === null ? copy(state) : unplug(state, b);
+  }
+
+  var GUIDE_STATE = "patch_guide";
+
+  /* guides = {ch: {rgb: [r,g,b]|null, seen: bool}} -- channels awaiting replug.
+   * Follows one /events/api/leds/ reply:
+   *   panel_state[ch] === "patch_guide"  -> guiding (seen on the Pico), colour from panel[ch]
+   *   a channel seen guiding before and no longer -> the Pico saw the replug: cleared
+   *   a channel never seen guiding -> kept (older Pico build without the guide, or echo late);
+   *                                   only the tick, Clear flash or a new save ends it
+   * Returns the channels cleared by a replug. */
+  function followLeds(guides, d) {
+    var cleared = [];
+    if (!d || !d.live || !d.panel || !d.panel_state) return cleared;
+    var st = d.panel_state, p = d.panel;
+    CHANNELS.forEach(function (ch) {
+      var g = guides[ch];
+      var on = !!(st && ch < st.length && st[ch] === GUIDE_STATE);
+      if (on) {
+        if (!g) { g = guides[ch] = { rgb: null, seen: false }; }
+        g.seen = true;
+        if (p[ch]) g.rgb = p[ch];
+      } else if (g && g.seen) {
+        delete guides[ch];
+        cleared.push(ch);
+      }
+    });
+    return cleared;
+  }
+
   var api = { patch: patch, unplug: unplug, setHead: setHead, cycleLead: cycleLead,
-              oneToOne: oneToOne, bellOn: bellOn, same: same, copy: copy };
+              oneToOne: oneToOne, bellOn: bellOn, same: same, copy: copy,
+              unplugChannel: unplugChannel, followLeds: followLeds };
   global.BellPatchbay = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
@@ -154,7 +189,7 @@
       BELLS.forEach(function (b) {
         var ch = state.chan[b];
         if (!ch) return;
-        var top = rel($("pb-jack-" + ch), "bottom");
+        var top = rel($("pb-ctl-" + ch) || $("pb-jack-" + ch), "bottom");
         var bot = rel($("pb-stub-" + b), "top");
         cord(top.x, top.y, bot.x, bot.y, cordColour(b), false);
       });
@@ -180,6 +215,8 @@
           empty.hidden = false;
           un.hidden = true;
         }
+        var cu = $("pb-cunplug-" + ch);
+        if (cu) cu.disabled = !b;
       });
       BELLS.forEach(function (b) {
         var stub = $("pb-stub-" + b);
@@ -238,7 +275,7 @@
 
     function socketAt(x, y) {
       var node = document.elementFromPoint(x, y);
-      var sock = node && node.closest ? node.closest(".pb-sock") : null;
+      var sock = node && node.closest ? node.closest(".pb-col") : null;
       return sock ? Number(sock.getAttribute("data-ch")) : null;
     }
 
@@ -324,14 +361,18 @@
 
     /* tap a socket while a bell is selected */
     $("pb-rack").addEventListener("click", function (ev) {
-      var un = ev.target.closest(".pb-unplug");
+      var acc = ev.target.closest("[data-accept]");
+      if (acc) { accept(Number(acc.getAttribute("data-accept"))); return; }
+      var ring = ev.target.closest("[data-ring]");
+      if (ring) { ringChannel(Number(ring.getAttribute("data-ring")), ring); return; }
+      var un = ev.target.closest(".pb-unplug, .pb-c-unplug");
       if (un) {
         var b = bellOn(state, Number(un.getAttribute("data-unplug")));
         if (b) doUnplug(b);
         return;
       }
       if (selected === null) return;
-      var sock = ev.target.closest(".pb-sock");
+      var sock = ev.target.closest(".pb-col");
       if (sock && !ev.target.closest(".pb-jack")) doPatch(selected, Number(sock.getAttribute("data-ch")));
     });
 
@@ -371,6 +412,109 @@
     window.addEventListener("load", drawCords);
     render();
 
+    /* ---- per-channel Unplug / tick / Ring, and the awaiting-replug flash ---- */
+    var board = $("patchbay");
+    var clearUrl = board.getAttribute("data-guide-clear-url");
+    var ringUrl = board.getAttribute("data-ring-url");
+    var guides = {};          // ch -> {rgb, seen}
+    var blinkOff = false;
+
+    function csrfToken() {
+      var m = /(?:^|; )csrftoken=([^;]*)/.exec(document.cookie || "");
+      if (m) return decodeURIComponent(m[1]);
+      var el = form.querySelector("input[name=csrfmiddlewaretoken]");
+      return el ? el.value : "";
+    }
+
+    function postJson(url, body, done) {
+      var x = new XMLHttpRequest();
+      x.open("POST", url, true);
+      x.setRequestHeader("Content-Type", "application/json");
+      x.setRequestHeader("X-CSRFToken", csrfToken());
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4) return;
+        var reply = null;
+        try { reply = JSON.parse(x.responseText); } catch (e) { reply = null; }
+        done(x.status, reply);
+      };
+      x.send(JSON.stringify(body));
+    }
+
+    function guideCss(rgb) {
+      if (!rgb) return "#f1c40f";
+      return cssColour(rgb);
+    }
+
+    function showGuides() {
+      var any = false;
+      CHANNELS.forEach(function (ch) {
+        var g = guides[ch], on = !!g;
+        if (on) any = true;
+        var dot = $("pb-led-" + ch), sock = $("pb-sock-" + ch);
+        var tick = $("pb-accept-" + ch), badge = $("pb-plugq-" + ch);
+        sock.classList.toggle("guiding", on);
+        dot.classList.toggle("guiding", on);
+        dot.classList.toggle("off", on && blinkOff);
+        if (on) dot.style.setProperty("--guide", guideCss(g.rgb));
+        else dot.style.removeProperty("--guide");
+        if (tick) { tick.disabled = !on; tick.classList.toggle("waiting", on); }
+        if (badge) badge.hidden = !on;
+      });
+      var clr = $("pb-clear");
+      if (clr) clr.hidden = !any;
+    }
+
+    function startGuide(ch, rgb) {
+      var g = guides[ch];
+      if (!g) guides[ch] = { rgb: rgb || null, seen: false };
+      else if (rgb) g.rgb = rgb;
+    }
+
+    Object.keys(data.guides || {}).forEach(function (k) {
+      var ch = Number(k);
+      if (CHANNELS.indexOf(ch) >= 0) startGuide(ch, data.guides[k]);
+    });
+    showGuides();
+    setInterval(function () {          // one light blink for every guiding LED
+      blinkOff = !blinkOff;
+      CHANNELS.forEach(function (ch) {
+        if (guides[ch]) $("pb-led-" + ch).classList.toggle("off", blinkOff);
+      });
+    }, 350);
+
+    function accept(ch) {
+      if (!guides[ch]) return;
+      delete guides[ch];
+      showGuides();
+      postJson(clearUrl, { channel: ch }, function (status, reply) {
+        if (status === 200 && reply && reply.ok) {
+          say("CH " + ch + " accepted: replug flash cleared.");
+        } else {
+          say("CH " + ch + " accepted here, but the concentrator was not told (" +
+              ((reply && reply.error) || ("error " + status)) + ").");
+        }
+      });
+    }
+
+    function flashButton(btn, cls) {
+      btn.classList.remove("rang", "failed");
+      btn.classList.add(cls);
+      setTimeout(function () { btn.classList.remove(cls); }, 900);
+    }
+
+    function ringChannel(ch, btn) {
+      postJson(ringUrl, { channel: ch }, function (status, reply) {
+        if (status === 200 && reply && reply.ok) {
+          flashButton(btn, "rang");
+          say("Test strike sent to CH " + ch + ".");
+        } else {
+          flashButton(btn, "failed");
+          say("CH " + ch + " test strike not sent: " +
+              ((reply && reply.error) || ("error " + status)) + ".");
+        }
+      });
+    }
+
     /* ---- live status and mimic LEDs ---- */
     function status() {
       fetch("/api/serial-status/", { cache: "no-store" }).then(function (r) { return r.json(); })
@@ -406,6 +550,13 @@
             if (ch <= nch && p[ch]) dot.style.background = cssColour(p[ch]);
             else dot.style.background = "#3a3f44";
           });
+          var cleared = followLeds(guides, d);
+          if (cleared.length) {
+            say("CH " + cleared.join(", ") + ": replug seen, flash cleared.");
+            /* forget it on the server too, so a reload does not start the flash again */
+            cleared.forEach(function (ch) { postJson(clearUrl, { channel: ch }, function () {}); });
+          }
+          showGuides();
         })
         .catch(function () {})
         .then(function () { setTimeout(leds, 250); });
