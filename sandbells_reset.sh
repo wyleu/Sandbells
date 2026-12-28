@@ -10,9 +10,11 @@
 # After editing CSS/JS/templates you otherwise have to remember:
 #   - which directory holds manage.py
 #   - which virtualenv to use
+#   - migrate --noinput (new database migrations, e.g. after a patch)
 #   - collectstatic --noinput
 #   - copy changed systemd/ unit files into /etc/systemd/system
 #   - restart nginx, gunicorn, and the Luakit kiosk
+#   - restart sandbells-ingest-serial, if it is running on this Pi
 # This script does that in one go from any cwd.
 #
 # Layout it assumes (override with env if yours differs)
@@ -24,6 +26,7 @@
 # Usage
 # -----
 #   ./sandbells_reset.sh
+#   ./sandbells_reset.sh --no-migrate    (skip migrate)
 #   SANDBELLS_ROOT=/other/path ./sandbells_reset.sh
 #
 # Unit files: sandbells_sync_units.sh runs first, so the restarts below use
@@ -31,7 +34,9 @@
 # (e.g. sandbells-ingest) but leaves $RESTART_UNITS to the restart here, so
 # nothing is restarted twice.
 #
-# Needs sudo for systemctl. Does not pull git, migrate, or reboot.
+# Runs migrate --noinput (skip it with --no-migrate) and restarts
+# sandbells-ingest-serial if it is active. Needs sudo for systemctl.
+# Does not pull git or reboot.
 # =============================================================================
 
 set -euo pipefail
@@ -43,6 +48,14 @@ PY="${VENV}/bin/python"
 SYNC_UNITS="${ROOT}/sandbells_sync_units.sh"
 RESTART_UNITS="nginx gunicorn sandbells-kiosk"
 LOGTAG="sandbells-reset"
+DO_MIGRATE=1
+
+for arg in "$@"; do
+    case "$arg" in
+        --no-migrate) DO_MIGRATE=0 ;;
+        *) echo "[$LOGTAG] ERROR: unknown option: $arg (only --no-migrate is accepted)" >&2; exit 2 ;;
+    esac
+done
 
 log() { echo "[$LOGTAG] $*"; }
 
@@ -68,9 +81,18 @@ log "root=$ROOT"
 log "app=$APP"
 log "venv=$VENV"
 
-log "collectstatic"
 cd "$APP"
+if [ "$DO_MIGRATE" -eq 1 ]; then
+    log "migrate"
+    "$PY" manage.py migrate --noinput
+fi
+
+log "collectstatic"
 "$PY" manage.py collectstatic --noinput
+
+if systemctl is-active --quiet sandbells-ingest-serial 2>/dev/null; then
+    RESTART_UNITS="$RESTART_UNITS sandbells-ingest-serial"
+fi
 
 log "sync systemd units"
 SANDBELLS_ROOT="$ROOT" "$SYNC_UNITS" --skip-restart "$RESTART_UNITS"

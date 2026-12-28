@@ -140,3 +140,75 @@ class UnitSyncTests(SimpleTestCase):
     def test_shellcheck(self):
         p = subprocess.run([SHELLCHECK, str(SCRIPT), str(RESET)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout)
+
+
+FAKE_PY = '#!/bin/bash\necho "python $* (cwd $(basename "$PWD"))" >> "$FAKE_LOG"\nexit 0\n'
+FAKE_SYNC = '#!/bin/bash\necho "sync $*" >> "$FAKE_LOG"\nexit 0\n'
+
+
+class ResetMigrateTests(SimpleTestCase):
+    """sandbells_reset.sh: migrate --noinput before collectstatic (unless --no-migrate),
+    and sandbells-ingest-serial restarted once, only if it is active. Runs the real
+    script in a temporary repo with fake python, sudo, systemctl and unit sync."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.root, self.bin = self.tmp / "repo", self.tmp / "bin"
+        for d in (self.root / "changes", self.root / "Bellvirtenv" / "bin", self.bin):
+            d.mkdir(parents=True)
+        shutil.copy2(RESET, self.root / "sandbells_reset.sh")
+        (self.root / "changes" / "manage.py").write_text("# stub\n")
+        for path, text in ((self.root / "Bellvirtenv" / "bin" / "python", FAKE_PY),
+                           (self.root / "sandbells_sync_units.sh", FAKE_SYNC),
+                           (self.bin / "sudo", FAKE_SUDO),
+                           (self.bin / "systemctl", FAKE_SYSTEMCTL)):
+            path.write_text(text)
+            path.chmod(0o755)
+        self.log = self.tmp / "calls.log"
+
+    def run_reset(self, *args, active=""):
+        self.log.write_text("")
+        # the final status check lists these, and exits 3 if any is not active
+        active = ("nginx gunicorn sandbells-kiosk " + active).strip()
+        env = dict(os.environ, PATH="%s:%s" % (self.bin, os.environ["PATH"]),
+                   SANDBELLS_ROOT=str(self.root), FAKE_LOG=str(self.log), FAKE_ACTIVE=active)
+        p = subprocess.run(["bash", str(self.root / "sandbells_reset.sh"), *args],
+                           env=env, capture_output=True, text=True, timeout=30)
+        return p, self.log.read_text().splitlines()
+
+    def test_migrates_before_collectstatic(self):
+        p, calls = self.run_reset()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("python manage.py migrate --noinput (cwd changes)", calls)
+        self.assertLess(calls.index("python manage.py migrate --noinput (cwd changes)"),
+                        calls.index("python manage.py collectstatic --noinput (cwd changes)"))
+
+    def test_no_migrate_skips_migrate_only(self):
+        p, calls = self.run_reset("--no-migrate")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse([c for c in calls if " migrate" in c], calls)
+        self.assertIn("python manage.py collectstatic --noinput (cwd changes)", calls)
+
+    def test_unknown_option_stops_before_doing_anything(self):
+        p, calls = self.run_reset("--migrate-not")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(calls, [])
+
+    def test_active_serial_ingest_is_restarted_once(self):
+        p, calls = self.run_reset(active="sandbells-ingest-serial")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        units = "nginx gunicorn sandbells-kiosk sandbells-ingest-serial"
+        self.assertIn("sync --skip-restart " + units, calls)
+        self.assertEqual([c for c in calls if c.startswith("sudo systemctl restart")],
+                         ["sudo systemctl restart " + units])
+        self.assertIn("systemctl is-active " + units, calls)
+
+    def test_inactive_serial_ingest_is_left_alone(self):
+        p, calls = self.run_reset(active="")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        units = "nginx gunicorn sandbells-kiosk"
+        self.assertIn("sync --skip-restart " + units, calls)
+        self.assertEqual([c for c in calls if c.startswith("sudo systemctl restart")],
+                         ["sudo systemctl restart " + units])
+        self.assertFalse([c for c in calls if "restart" in c and "sandbells-ingest-serial" in c], calls)
