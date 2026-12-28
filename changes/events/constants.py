@@ -437,6 +437,8 @@ SERIAL_LEDS_PATH = "/run/sandbells-ingest/serial_leds.json"
 SERIAL_LEDS_ENV = "SANDBELLS_SERIAL_LEDS"
 SERIAL_LEDS_SCHEMA = "sandbells.serial_leds/v1"
 SERIAL_LEDS_N = 6               # panel LEDs in a line (sandswing panel.PANEL_N)
+SERIAL_LEDS_MIN_N = 3           # sandswing panel.PANEL_MIN_N (1 status + 1 channel + 1 tower)
+SERIAL_LEDS_MAX_N = 10          # sandswing panel.PANEL_MAX_N (1 status + 8 channels + 1 tower)
 # the newest LED lines kept in the file ("recent"): the widget shows each for
 # at least one poll, so a 0.25 s flash between two polls is not missed
 SERIAL_LEDS_RECENT = 4
@@ -464,6 +466,10 @@ SERIAL_CMD_KEYS = ("cmd", "ch", "scope", "thr", "drive", "info", "thr_mid",
 SERIAL_CMD_BELLMAP_KEYS = ("cmd", "map", "delay_ms")
 SERIAL_CMD_MIDI_VOL = "midi_vol"  # Zynthian sound: volume (CC 7) and mute (CC 102) from the Pico
 SERIAL_CMD_MIDI_VOL_KEYS = ("cmd", "volume", "mute", "force")
+SERIAL_CMD_PATCH_GUIDE = "patch_guide"   # Bells page patchbay: flash a channel LED in the bell/lead colour until replugged
+SERIAL_CMD_PATCH_GUIDE_KEYS = ("cmd", "guides", "clear")
+SERIAL_CMD_PATCH_GUIDE_MAX_CH = 8
+SERIAL_CMD_RGB_MAX = 255
 
 # Canonical Zynthian sound state (volume 0..127, mute bool) persisted by Sandbells
 # beside db.sqlite3 (changes/sound_state.json, owned by sandbells:sandbells, survives

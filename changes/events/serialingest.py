@@ -260,7 +260,7 @@ def _led_line(doc):
     if not (isinstance(doc, dict) and doc.get("t") == C.SERIAL_LED_TYPE):
         return False
     p, st = doc.get("p"), doc.get("s")
-    return (isinstance(p, list) and len(p) == C.SERIAL_LEDS_N and isinstance(st, list)
+    return (isinstance(p, list) and C.SERIAL_LEDS_MIN_N <= len(p) <= C.SERIAL_LEDS_MAX_N and isinstance(st, list)
             and all(isinstance(c, list) and len(c) == 3
                     and all(isinstance(x, int) for x in c) for c in p))
 

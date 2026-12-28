@@ -104,6 +104,50 @@ def _check_midi_vol_command(doc):
     return line
 
 
+def _rgb(v):
+    return (isinstance(v, list) and len(v) == 3
+            and all(_int(x) and 0 <= x <= C.SERIAL_CMD_RGB_MAX for x in v))
+
+
+def _check_patch_guide_command(doc):
+    """{"cmd":"patch_guide","guides":{"<ch>":[r,g,b],...}} sets guides ({} clears all);
+    {"cmd":"patch_guide","clear":[ch,...]} clears those channels.  Channels 1-based 1..8,
+    written as decimal strings in "guides" (JSON object keys); [r,g,b] 0..255 sRGB."""
+    for k in doc:
+        if k not in C.SERIAL_CMD_PATCH_GUIDE_KEYS:
+            raise ValueError("unknown key %r" % str(k)[:20])
+    if ("guides" in doc) == ("clear" in doc):
+        raise ValueError("need guides or clear")
+    out = {"cmd": C.SERIAL_CMD_PATCH_GUIDE}
+    if "guides" in doc:
+        g = doc["guides"]
+        if not isinstance(g, dict):
+            raise ValueError("bad guides")
+        guides = {}
+        for k, v in g.items():
+            if not (isinstance(k, str) and k.isdigit() and str(int(k)) == k
+                    and 1 <= int(k) <= C.SERIAL_CMD_PATCH_GUIDE_MAX_CH):
+                raise ValueError("bad guide channel")
+            if not _rgb(v):
+                raise ValueError("bad guide colour")
+            guides[k] = list(v)
+        out["guides"] = guides
+    else:
+        c = doc["clear"]
+        if not isinstance(c, list) or not c:
+            raise ValueError("bad clear")
+        clear = []
+        for ch in c:
+            if not _int(ch) or not 1 <= ch <= C.SERIAL_CMD_PATCH_GUIDE_MAX_CH:
+                raise ValueError("bad clear channel")
+            clear.append(ch)
+        out["clear"] = clear
+    line = json.dumps(out, separators=(",", ":")).encode(C.TEXT_ENCODING)
+    if len(line) > C.SERIAL_CMD_MAX_B:
+        raise ValueError("too long")
+    return line
+
+
 def check_command(doc):
     """A page command (parsed JSON) -> its line (bytes, no newline), built
     from the checked fields only.  ValueError(reason) if it is not one."""
@@ -113,6 +157,8 @@ def check_command(doc):
         return _check_bellmap_command(doc)
     if doc.get("cmd") == C.SERIAL_CMD_MIDI_VOL:
         return _check_midi_vol_command(doc)
+    if doc.get("cmd") == C.SERIAL_CMD_PATCH_GUIDE:
+        return _check_patch_guide_command(doc)
     if doc.get("cmd") != C.SERIAL_CMD_NAME:
         raise ValueError("not an align command")
     for k in doc:

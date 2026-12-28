@@ -138,3 +138,61 @@ class HeadLevel(models.Model):
 
     def __str__(self):
         return "%s ch %d %.3f V" % (self.at, self.ch, self.pt_v)
+
+
+# ---- the 10 physical heads and their Cat5 leads (Bells page patchbay) ----
+PHYSICAL_HEAD_MIN = 1
+PHYSICAL_HEAD_MAX = 10          # heads in the tower kit (8 bells, up to 10 heads)
+PHYSICAL_BELL_MIN = 1
+PHYSICAL_BELL_MAX = 8
+LEAD_COLOUR_MAX_LEN = 8
+# The 10-colour 1aTTack Cat5 pack, in pack order (head n starts with colour n).
+LEAD_COLOURS = ("red", "orange", "yellow", "green", "blue",
+                "purple", "pink", "grey", "black", "white")
+LEAD_COLOUR_CHOICES = [(c, c.capitalize()) for c in LEAD_COLOURS]
+
+
+def default_lead_colour(head_number):
+    return LEAD_COLOURS[(head_number - PHYSICAL_HEAD_MIN) % len(LEAD_COLOURS)]
+
+
+class PhysicalHead(models.Model):
+    """One of the 10 physical heads, with the colour of its Cat5 lead, and the bell
+    it is mounted on (empty: a spare in the tray).  Separate from heads.Head (the
+    build / acceptance records keyed by the number written on the head)."""
+    head_number = models.PositiveSmallIntegerField(
+        unique=True,
+        validators=[MinValueValidator(PHYSICAL_HEAD_MIN), MaxValueValidator(PHYSICAL_HEAD_MAX)],
+        help_text="1-10")
+    lead_colour = models.CharField(max_length=LEAD_COLOUR_MAX_LEN, choices=LEAD_COLOUR_CHOICES,
+                                   default=LEAD_COLOURS[0])
+    bell = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(PHYSICAL_BELL_MIN), MaxValueValidator(PHYSICAL_BELL_MAX)],
+        help_text="Bell the head is mounted on (1-8); empty = spare")
+    notes = models.CharField(max_length=C.NOTE_MAX_LEN, blank=True, default="")
+
+    class Meta:
+        ordering = ["head_number"]
+        constraints = [
+            models.UniqueConstraint(fields=["bell"], condition=models.Q(bell__isnull=False),
+                                    name="physicalhead_bell_uniq"),
+            models.CheckConstraint(check=models.Q(head_number__gte=PHYSICAL_HEAD_MIN,
+                                                  head_number__lte=PHYSICAL_HEAD_MAX),
+                                   name="physicalhead_number_range"),
+        ]
+
+    def __str__(self):
+        where = ("bell %d" % self.bell) if self.bell is not None else "spare"
+        return "H%d %s lead, %s" % (self.head_number, self.lead_colour, where)
+
+    @classmethod
+    def ensure_seeded(cls):
+        """Create any missing head 1..10 with its pack colour, spare.  Existing rows are
+        never changed.  -> the number of rows created."""
+        have = set(cls.objects.values_list("head_number", flat=True))
+        missing = [n for n in range(PHYSICAL_HEAD_MIN, PHYSICAL_HEAD_MAX + 1) if n not in have]
+        if missing:
+            cls.objects.bulk_create([cls(head_number=n, lead_colour=default_lead_colour(n))
+                                     for n in missing], ignore_conflicts=True)
+        return len(missing)

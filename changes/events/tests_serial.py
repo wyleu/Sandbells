@@ -273,10 +273,10 @@ class LedEchoTests(SimpleTestCase, TmpDir):
 
     def test_malformed_led_lines_are_rejected(self):
         self.st.line(echo_hb())
-        for bad in (led_line(p=[[0, 0, 0]] * 5), led_line(p="x"), led_line(s=None),
+        for bad in (led_line(p=[[0, 0, 0]] * 2), led_line(p=[[0, 0, 0]] * 11), led_line(p="x"), led_line(s=None),
                     led_line(p=[[0, 0, "x"]] * 6), led_line(t="LED")):
             self.assertFalse(self.st.line(bad))
-        self.assertEqual((self.st.serial["led_lines"], self.st.serial["not_heartbeat"]), (0, 5))
+        self.assertEqual((self.st.serial["led_lines"], self.st.serial["not_heartbeat"]), (0, 6))
         self.assertFalse(S.leds(path=self.lpath)["live"])
 
     def test_no_leds_path_writes_nothing(self):

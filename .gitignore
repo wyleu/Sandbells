@@ -21,3 +21,4 @@ changes/media/
 chime-bundles/
 # Canonical Zynthian volume/mute state (events/soundstate.py)
 sound_state.json
+changes/patch_guides.json

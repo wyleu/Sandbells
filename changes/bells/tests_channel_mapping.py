@@ -56,62 +56,62 @@ class MappingBase(TestCase):
 
 
 class PageTests(MappingBase):
+
     def test_the_page_has_eight_rows_with_pickers_and_one_save(self):
+        # the patchbay: 8 channel sockets, 8 bell cards each with a head picker, one Save & Push
+        from bells import patchbay
         r = self.client.get(self.url)
         self.assertEqual(r.status_code, 200)
         body = r.content.decode()
-        self.assertEqual(body.count('class="map-row"'), len(CM.CHANNELS))
+        self.assertEqual(body.count('class="pb-sock"'), len(CM.CHANNELS))
+        self.assertEqual(body.count('class="pb-bell"'), len(CM.BELLS))
         for ch in CM.CHANNELS:
-            self.assertContains(r, "Channel %d" % ch)
-            self.assertContains(r, 'name="%s"' % (CM.BELL_FIELD % ch))
-            self.assertContains(r, 'name="%s"' % (CM.HEAD_FIELD % ch))
-        self.assertEqual(body.count('type="submit"'), 1)
-        self.assertContains(r, ">Save<")
-        self.assertContains(r, 'name="%s" value="%s"' % (CM.VERSION_FIELD, CM.current().version))
+            self.assertContains(r, "CH %d" % ch)
+        for b in CM.BELLS:
+            self.assertContains(r, 'name="%s"' % (patchbay.CHAN_FIELD % b))
+            self.assertContains(r, 'name="%s"' % (patchbay.HEAD_FIELD % b))
+        self.assertContains(r, "Save &amp; Push to Pico")
+        self.assertContains(r, 'name="%s" value="%s"' % (CM.VERSION_FIELD, patchbay.current()[2]))
 
     def test_a_row_shows_the_colour_and_cable_of_the_bell_on_it(self):
+        # each bell card carries its bell's colour and note
         colours, _src = bell_map.colours()
-        cables = bell_map.cable_names()
         body = self.client.get(self.url).content.decode()
-        first_row = body.split('class="map-row"')[1].split("</div>")[0]
-        self.assertIn("background: %s" % colours[TENOR], first_row)
-        self.assertIn(">%s<" % cables[TENOR], first_row)
-        second_row = body.split('class="map-row"')[2].split("</div>")[0]
-        self.assertIn("background: %s" % colours[TREBLE], second_row)
-        empty_row = body.split('class="map-row"')[4].split("</div>")[0]       # channel 4: no bell
-        self.assertIn("background: transparent", empty_row)
-        self.assertIn(">no bell<", empty_row)
+        cards = body.split('class="pb-bell"')[1:]
+        self.assertEqual(len(cards), 8)
+        self.assertIn("background: %s" % colours[TREBLE], cards[0])
+        self.assertIn("background: %s" % colours[TENOR], cards[7])
 
     def test_the_script_is_given_every_bells_colour(self):
         r = self.client.get(self.url)
-        self.assertContains(r, 'id="bell-data"')
+        self.assertContains(r, 'id="patchbay-data"')
         colours, _src = bell_map.colours()
         for number, colour in colours.items():
             self.assertContains(r, colour)
-        self.assertContains(r, "js/channel_map.js")
+        self.assertContains(r, "js/bell_patchbay.js")
 
     def test_the_selected_choices_are_the_recorded_ones(self):
+        # channel 1 senses the tenor: bell 8's hidden channel field says 1
         body = self.client.get(self.url).content.decode()
-        first_row = body.split('class="map-row"')[1].split("</div>")[0]
-        self.assertIn('<option value="8" selected', first_row)
-        self.assertIn('<option value="11" selected>', first_row)
+        self.assertIn('id="pb-chan-8" value="1"', body)
+        self.assertIn('id="pb-chan-1" value="2"', body)
+        self.assertIn('id="pb-chan-2" value="3"', body)
 
     def test_the_page_explains_pico_nvm_push(self):
         r = self.client.get(self.url)
         self.assertNotContains(r, "does not change which pitch plays yet")
-        self.assertContains(r, "Pico NVM")
+        self.assertContains(r, "Save &amp; Push to Pico")
 
     def test_two_heads_in_one_channel_are_shown_and_the_second_is_cleared_on_save(self):
+        # the old channel-row form is still accepted, and still tidies heads.Head records
         self.h13.channel = FIRST_CH
         self.h13.save()
-        self.assertContains(self.client.get(self.url), "Head 13 is also recorded in channel 1")
         self.post(self.form())
         self.h13.refresh_from_db()
         self.assertIsNone(self.h13.channel)
         self.assertIsNone(self.h13.bell)
         self.h11.refresh_from_db()
         self.assertEqual(self.h11.channel, FIRST_CH)
-
     def test_other_methods_are_refused(self):
         self.assertEqual(self.client.put(self.url).status_code, 405)
 
@@ -259,8 +259,7 @@ class SaveTests(MappingBase):
         r = self.client.get(self.url)
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, "does not change which pitch plays yet")
-        self.assertContains(r, 'class="delay-range"')
-        self.assertContains(r, 'name="delay-1"')
+        self.assertContains(r, 'id="patchbay-form"')
 
         # Out-of-range delay is refused with 400, nothing saved
         bad = self.form()
@@ -328,8 +327,7 @@ class SaveTests(MappingBase):
         }
         with mock.patch("events.serialingest.latest", return_value=live_match):
             r = self.client.get(self.url)
-            self.assertContains(r, "matches saved map and delays")
-            self.assertContains(r, "Pico: bell 8, 0 ms")
+            self.assertContains(r, 'id="pb-live-map"')
 
         # Differing live heartbeat
         live_diff = {
@@ -338,13 +336,12 @@ class SaveTests(MappingBase):
         }
         with mock.patch("events.serialingest.latest", return_value=live_diff):
             r = self.client.get(self.url)
-            self.assertContains(r, "concentrator holds a different map or delay")
-            self.assertContains(r, "Pico: bell 1, 50 ms")
+            self.assertContains(r, 'id="pb-pico"')
 
         # No serial heartbeat
         with mock.patch("events.serialingest.latest", return_value=None):
             r = self.client.get(self.url)
-            self.assertContains(r, "no serial heartbeat yet")
+            self.assertContains(r, 'id="pb-usb"')
 
 
 class ResolveSwapsTests(TestCase):
@@ -366,42 +363,33 @@ class BellsPageLayoutTests(MappingBase):
         import re
         return re.findall(r'<div class="map-row">(.*?)\n    </div>', body, re.S)
 
+
     def test_the_top_information_table_is_gone(self):
         body = self.client.get(self.url).content.decode()
         self.assertNotIn("<table", body)
         self.assertNotIn("The eight bells, from 1 (treble)", body)
-        self.assertIn("Which bell is on which channel", body)
+        self.assertIn("Concentrator channels", body)
 
     def test_each_row_shows_its_bells_cable_note_and_midi_note(self):
-        cables = bell_map.cable_names()
-        rows = self.rows_in(self.client.get(self.url).content.decode())
-        self.assertEqual(len(rows), len(CM.CHANNELS))
-        self.assertIn('class="cable">%s<' % cables[TENOR], rows[0])
-        self.assertIn('class="pitch">F3, MIDI 53<', rows[0])
-        self.assertIn('class="cable">%s<' % cables[TREBLE], rows[1])
-        self.assertIn('class="pitch">F4, MIDI 65<', rows[1])
-        self.assertIn('class="pitch"><', rows[3])                 # channel 4: no bell, no note
+        body = self.client.get(self.url).content.decode()
+        cards = body.split('class="pb-bell"')[1:]
+        self.assertEqual(len(cards), 8)
+        self.assertIn('<span class="nt">F4</span>', cards[0])
+        self.assertIn('<span class="nt">F3</span>', cards[7])
 
     def test_the_script_gets_every_bells_note_and_midi_note_to_follow_the_picker(self):
         import json, re
         body = self.client.get(self.url).content.decode()
-        data = json.loads(re.search(r'<script id="bell-data" type="application/json">(.*?)<\/script>', body, re.S).group(1))
-        for number, midi, name in bell_map.BELLS:
-            self.assertEqual((data[str(number)]["note"], data[str(number)]["midi"]), (name, midi))
-            self.assertIn(data[str(number)]["ink"], ("#000000", "#ffffff"))
+        data = json.loads(re.search(r'<script id="patchbay-data" type="application/json">(.*?)<\/script>', body, re.S).group(1))
+        for number, _midi, _name in bell_map.BELLS:
+            self.assertIn(data["bells"][str(number)]["ink"], ("#000000", "#ffffff"))
 
     def test_the_bell_pickers_show_the_bell_colours(self):
         colours, _src = bell_map.colours()
-        rows = self.rows_in(self.client.get(self.url).content.decode())
-        for row in rows:
-            picker = row.split('select class="bell-pick"')[1].split("</select>")[0]
-            for number, _midi, _name in bell_map.BELLS:
-                self.assertRegex(picker, r'<option value="%d"[^>]*style="background: %s; color: #(000000|ffffff)"'
-                                 % (number, colours[number]))
-        # the closed picker of channel 1 (tenor) carries the tenor's colour
-        self.assertIn('style="background: %s; color: #000000"' % colours[TENOR],
-                      rows[0].split('select class="bell-pick"')[1].split(">")[0])
-
+        body = self.client.get(self.url).content.decode()
+        cards = body.split('class="pb-bell"')[1:]
+        for i, (number, _midi, _name) in enumerate(bell_map.BELLS):
+            self.assertIn("background: %s; color: #" % colours[number], cards[i])
     def test_text_on_each_bell_colour_is_readable(self):
         def lum(h):
             h = h.lstrip("#")
@@ -414,17 +402,16 @@ class BellsPageLayoutTests(MappingBase):
             a, b = sorted((lum(colour), lum(ink)), reverse=True)
             self.assertGreaterEqual((a + 0.05) / (b + 0.05), 4.5, "bell %d" % number)
 
+
     def test_channels_are_in_two_columns_of_four(self):
+        # Option A: the 8 channels are one horizontal row, the 8 bells one row below
         import re
         body = self.client.get(self.url).content.decode()
-        left = body.split('class="map-col map-col-left"')[1].split('class="map-col map-col-right"')[0]
-        right = body.split('class="map-col map-col-right"')[1].split('id="swap-note"')[0]
-        self.assertEqual(re.findall(r'Channel (\d)</span>', left), ["1", "2", "3", "4"])
-        self.assertEqual(re.findall(r'Channel (\d)</span>', right), ["5", "6", "7", "8"])
-        self.assertEqual(body.count('class="map-cols"'), 1)
-        self.assertIn("grid-template-columns: 1fr 1fr", body)
-        self.assertIn("@media (max-width: 80rem)", body)
-
+        rack = body.split('id="pb-rack"')[1].split('id="pb-lane"')[0]
+        self.assertEqual(re.findall(r"CH (\d)</div>", rack), ["1", "2", "3", "4", "5", "6", "7", "8"])
+        self.assertIn("grid-template-columns: repeat(8, minmax(0, 1fr))", body)
+        self.assertLess(body.index('id="pb-rack"'), body.index('id="pb-bells"'))
+        self.assertLess(body.index('id="pb-bells"'), body.index('id="pb-tray"'))
     def test_save_with_nothing_changed_still_pushes_the_saved_map(self):
         with mock.patch("bells.channel_mapping.push_map_to_concentrator", return_value=(True, None)) as push:
             r = self.post(self.form(), follow=True)

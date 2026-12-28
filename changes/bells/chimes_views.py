@@ -15,7 +15,7 @@ from django.utils.cache import patch_cache_control
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from bells import bell_map, channel_mapping, midi_vol
+from bells import bell_map, channel_mapping, midi_vol, patchbay
 from bells import chime_player, chime_ringing, chime_styles
 from bells import chimes as chime_files
 from bells.controls import client_ip, is_local
@@ -361,6 +361,7 @@ def _bells_page(request, state, status=HTTP_OK):
         "tz_name": C.DISPLAY_TZ_NAME,
         "sound": midi_vol.sound_state(),
         "sound_default_percent": midi_vol.midi_to_percent(SOUND_DEFAULT_VOLUME),
+        **patchbay.page_context(),
     }, status=status)
 
 
@@ -390,6 +391,50 @@ def chime_bells_sound(request):
     return JsonResponse({"ok": True, "sent": cmd, "state": midi_vol.sound_state()})
 
 
+def _patchbay_save(request):
+    """The patchbay form: save ChannelMap + physical heads, push the map, send patch_guide."""
+    try:
+        result = patchbay.save(request.POST)
+    except channel_mapping.StaleError as e:
+        messages.error(request, str(e))
+        return _bells_page(request, channel_mapping.current(), status=HTTP_CONFLICT)
+    except channel_mapping.MappingError as e:
+        messages.error(request, "Nothing was saved. %s" % e)
+        return _bells_page(request, channel_mapping.current(), status=HTTP_BAD_REQUEST)
+    changed = result["changed"]
+    text = ("Saved." if (changed or result["heads_changed"]) else "Saved. Nothing had changed.")
+    if changed:
+        text += " Channels changed: %s." % ", ".join(str(c) for c in changed)
+    ok, why = result["pushed"]
+    if not ok:
+        messages.warning(request, "The map was saved here but not sent to the concentrator (%s)." % why)
+    if result["guides"]:
+        text += (" Channels %s flash in the lead colour until unplugged and replugged."
+                 % ", ".join(str(c) for c in sorted(result["guides"])))
+        if result["guide_sent"] and not result["guide_sent"][0]:
+            messages.warning(request, "The flash guide was not sent to the concentrator (%s)."
+                             % result["guide_sent"][1])
+    messages.success(request, text)
+    return redirect("chime_bells")
+
+
+@require_POST
+def chime_bells_guide_clear(request):
+    """POST /chimes/bells/guide-clear/ (LAN only): stop every awaiting-replug flash,
+    {"cmd":"patch_guide","guides":{}} to the concentrator."""
+    refused = _local_only(request)
+    if refused:
+        return refused
+    ok, why = patchbay.clear_all_guides()
+    if request.POST.get("back"):
+        if ok:
+            messages.success(request, "Flash cleared.")
+        else:
+            messages.warning(request, "Flash cleared here, but not sent to the concentrator (%s)." % why)
+        return redirect("chime_bells")
+    return JsonResponse({"ok": ok, "error": why, "guides": {}})
+
+
 def chime_bells(request):
     """/chimes/bells/ -- the 8 bells, and the channel mapping: which bell (and head) is on
     each concentrator channel.  POST saves it (channel_mapping.save)."""
@@ -400,6 +445,8 @@ def chime_bells(request):
     refused = _local_only(request)
     if refused:
         return refused
+    if request.POST.get(patchbay.FORM_MARK):
+        return _patchbay_save(request)
     try:
         changed = channel_mapping.save(request.POST)
     except channel_mapping.StaleError as e:

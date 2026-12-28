@@ -50,6 +50,7 @@ urlpatterns = [
     path("chimes/", chimes_views.chimes, name="chimes"),
     path("chimes/bells/", chimes_views.chime_bells, name="chime_bells"),
     path("chimes/bells/sound/", chimes_views.chime_bells_sound, name="chime_bells_sound"),
+    path("chimes/bells/guide-clear/", chimes_views.chime_bells_guide_clear, name="chime_bells_guide_clear"),
     path("chimes/<slug:slug>/", chimes_views.chime_page, name="chime_tune"),
     path("chimes/<slug:slug>/<int:page>/", chimes_views.chime_page, name="chime_page"),
     path("chimes/<slug:slug>/<int:page>/full/", chimes_views.chime_full, name="chime_full"),

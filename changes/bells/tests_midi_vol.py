@@ -266,7 +266,7 @@ class SoundEndpointTests(TestCase):
         self.assertIn('id="sound-pct"', body)
         self.assertIn("100 %", body)
         self.assertIn("js/midi_vol.js", body)
-        self.assertLess(body.index("Zynthian sound"), body.index("Which bell is on which channel"))
+        self.assertLess(body.index("Concentrator channels"), body.index("Zynthian sound"))
 
     def test_bells_page_without_heartbeat_shows_mute_and_default(self):
         body = self.client.get(reverse("chime_bells")).content.decode("utf-8")

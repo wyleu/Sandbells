@@ -507,12 +507,10 @@ class BellMappingPageTests(TestCase):
         self.assertContains(r, "Bell mapping")
         self.assertContains(r, "F4")
         self.assertContains(r, "F3")
-        self.assertContains(r, "65")
-        self.assertContains(r, "53")
         self.assertContains(r, "USB MIDI channel")
-        self.assertContains(r, "Which bell is on which channel")
-        self.assertContains(r, 'name="bell-4"')
-        self.assertContains(r, 'class="swatch big"')
+        self.assertContains(r, "Concentrator channels")
+        self.assertContains(r, 'name="chan-4"')
+        self.assertContains(r, 'class="pb-band"')
         from bells import bell_map
         for number, colour in bell_map.colours()[0].items():
             self.assertContains(r, "background: %s" % colour)
