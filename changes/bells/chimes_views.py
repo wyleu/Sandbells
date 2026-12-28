@@ -472,19 +472,36 @@ def chime_bells_guide_clear(request):
 @require_POST
 def chime_bells_ring(request):
     """POST /chimes/bells/ring/ (LAN only), JSON {"channel": k} 1..8: one test strike on
-    channel k, {"cmd":"test_strike","ch":k} to the concentrator through ingest_serial."""
+    channel k, {"cmd":"test_strike","ch":k} to the concentrator through ingest_serial.
+    JSON {"bell": b} 1..8 (the home page's clapper): the same, on the channel now patched
+    to bell b."""
     refused = _local_only(request)
     if refused:
         return refused
+    bell = None
     try:
-        ch = _channel_arg(_json_body(request))
+        doc = _json_body(request)
+        if "bell" in doc and "channel" not in doc:
+            bell = doc.get("bell")
+            if isinstance(bell, bool) or not isinstance(bell, int) or bell not in patchbay.BELLS:
+                raise ValueError("bell must be a whole number 1 to 8")
+        else:
+            ch = _channel_arg(doc)
     except (ValueError, UnicodeDecodeError) as e:
         return JsonResponse({"ok": False, "error": str(e) or "bad json"}, status=HTTP_BAD_REQUEST)
+    if bell is not None:
+        ch = patchbay.ring_channel_for_bell(bell)
+        if ch is None:
+            return JsonResponse({"ok": False, "bell": bell, "error": "bell not patched"},
+                                status=HTTP_CONFLICT)
     ok, why = patchbay.send_test_strike(ch)
+    reply = {"ok": ok, "channel": ch}
+    if bell is not None:
+        reply["bell"] = bell
     if not ok:
-        return JsonResponse({"ok": False, "channel": ch,
-                             "error": "concentrator not reached (%s)" % why}, status=503)
-    return JsonResponse({"ok": True, "channel": ch})
+        reply["error"] = "concentrator not reached (%s)" % why
+        return JsonResponse(reply, status=503)
+    return JsonResponse(reply)
 
 
 def chime_bells(request):

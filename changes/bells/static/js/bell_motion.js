@@ -40,6 +40,8 @@
       if (!host || !strike || !isBellStroke(m)) return;
       var bell = bellOf(m);
       if (!host.querySelector('.bell-pad[data-bell="' + bell + '"]')) return;   // not drawn here
+      // home_clapper.js already moved this bell for a tap: its live stroke does not restart it
+      if (typeof host.clapperEcho === "function" && host.clapperEcho(bell)) return;
       strike(bell);
     };
   }

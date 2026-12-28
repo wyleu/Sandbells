@@ -510,3 +510,97 @@ class LedGuideColourTests(GuideFileMixin, TestCase):
         self.assertEqual(sorted(guides), ["1", "2"])
         for ch in range(1, 9):
             self.assertIn('id="pb-accept-%d"' % ch, body)
+
+class HomeClapperRingTests(GuideFileMixin, TestCase):
+    """The home page's clapper circles: POST {"bell": b} rings the channel patched to bell b."""
+
+    post_json = ChannelControlsTests.post_json
+
+    def setUp(self):
+        super().setUp()
+        self.ring_url = reverse("chime_bells_ring")
+        ChannelMap.objects.all().delete()
+
+    def map(self, ch, bell, minutes=0):
+        from datetime import timedelta
+        ChannelMap.objects.create(src=CM.SRC, ch=ch, bell=bell,
+                                  valid_from=LONG_AGO + timedelta(minutes=minutes))
+
+    def test_bell_resolves_through_the_current_channel_map(self):
+        self.map(1, 4)
+        self.map(1, None, minutes=1)
+        self.map(2, 4, minutes=1)
+        r, sent = self.post_json(self.ring_url, {"bell": 4})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"ok": True, "bell": 4, "channel": 2})
+        self.assertEqual(sent, [{"cmd": "test_strike", "ch": 2}])
+
+    def test_a_bell_that_is_not_patched_is_a_clean_error(self):
+        self.map(1, 1)
+        self.map(8, 8)
+        self.map(8, None, minutes=1)
+        r, sent = self.post_json(self.ring_url, {"bell": 8})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json(), {"ok": False, "bell": 8, "error": "bell not patched"})
+        self.assertEqual(sent, [])
+
+    def test_empty_channel_map_uses_the_identity_map(self):
+        for bell in (1, 8):
+            r, sent = self.post_json(self.ring_url, {"bell": bell})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json(), {"ok": True, "bell": bell, "channel": bell})
+            self.assertEqual(sent, [{"cmd": "test_strike", "ch": bell}])
+
+    def test_bad_bells_are_refused(self):
+        for bell in (0, 9, "3", 3.0, True, False, None, [1]):
+            r, sent = self.post_json(self.ring_url, {"bell": bell})
+            self.assertEqual(r.status_code, 400, bell)
+            self.assertFalse(r.json()["ok"])
+            self.assertEqual(sent, [], bell)
+
+    def test_bell_when_the_ingest_socket_is_missing_is_503(self):
+        self.map(2, 4)
+        r, _ = self.post_json(self.ring_url, {"bell": 4},
+                              send=mock.Mock(side_effect=FileNotFoundError("no socket")))
+        self.assertEqual(r.status_code, 503)
+        self.assertFalse(r.json()["ok"])
+        self.assertEqual(r.json()["bell"], 4)
+        self.assertIn("not reached", r.json()["error"])
+
+    def test_bell_from_outside_the_lan_is_refused(self):
+        r, sent = self.post_json(self.ring_url, {"bell": 1}, REMOTE_ADDR=NOT_LOCAL)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(sent, [])
+
+    def test_bell_needs_the_csrf_token(self):
+        from django.test import Client
+        client = Client(enforce_csrf_checks=True)
+        client.get(reverse("home"))
+        with mock.patch("events.serialheads.send_command", return_value=True) as send:
+            r = client.post(self.ring_url, json.dumps({"bell": 1}), content_type="application/json")
+            self.assertEqual(r.status_code, 403)
+            send.assert_not_called()
+            token = client.cookies["csrftoken"].value
+            r = client.post(self.ring_url, json.dumps({"bell": 1}), content_type="application/json",
+                            HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(r.status_code, 200)
+            send.assert_called_once()
+
+    def test_home_page_exposes_the_ring_url_and_clapper_script_and_keeps_the_knob(self):
+        from pathlib import Path
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn('data-ring-url="%s"' % self.ring_url, body)
+        self.assertEqual(len(re.findall(r'js/home_clapper\.js\?v=[0-9a-z]+"', body)), 1)
+        self.assertEqual(len(re.findall(r'js/bell_motion\.js\?v=[0-9a-z]+"', body)), 1)
+        self.assertIn('id="home-sound-csrf"', body)
+        knob = body.split('id="home-knob"')[1].split("</button>")[0]
+        self.assertIn('role="slider"', knob)
+        self.assertIn('id="home-mute"', knob)
+        self.assertNotIn("data-ring", knob)
+        src = (Path(__file__).resolve().parent / "static" / "js" / "home_clapper.js").read_text()
+        self.assertIn('"aria-label", "Ring bell " + bell', src)
+        self.assertIn('hit.style.cursor = "pointer"', src)
+
+    def test_bell_map_page_cache_busts_the_patchbay_script(self):
+        body = self.client.get(reverse("chime_bells")).content.decode()
+        self.assertIn("js/bell_patchbay.js?v=3", body)

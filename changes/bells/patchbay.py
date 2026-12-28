@@ -370,6 +370,14 @@ def clear_guide(ch, sock_path=None):
     return ok, why
 
 
+def ring_channel_for_bell(bell):
+    """The concentrator channel now patched to bell (the lowest if several), or None.
+    No ChannelMap rows for the concentrator yet: the identity map, channel n -> bell n."""
+    if not ChannelMap.objects.filter(src=CM.SRC).exists():
+        return bell if bell in CHANNELS else None
+    return channel_of_bell(CM.current()).get(bell)
+
+
 def send_test_strike(ch, sock_path=None):
     """Ring button: {"cmd":"test_strike","ch":k} to the concentrator.  -> (ok, why)."""
     try:

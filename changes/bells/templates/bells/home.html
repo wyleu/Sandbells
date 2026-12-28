@@ -11,7 +11,7 @@ SANDBELLS
     </div>
     <div id="bell-sound" class="bell-sound" data-url="{% url 'chime_bells_sound' %}"
          data-percent="{% if sound.available %}{{ sound.percent }}{% else %}{{ sound_default_percent }}{% endif %}">
-      <div id="bell-display" class="bell-display">
+      <div id="bell-display" class="bell-display" data-ring-url="{% url 'chime_bells_ring' %}">
         <div id="bell-circle" data-feed-url="{{ feed.url }}" data-feed-poll-ms="{{ feed.poll_ms }}" data-feed-limit="{{ feed.limit }}" data-feed-timeout-ms="{{ feed.timeout_ms }}" data-strike-gap-ms="{{ feed.strike_gap_ms }}"></div>
         <!-- rotary volume knob (turn the outer ring, mouse wheel, arrow keys) with a
              press-to-mute centre (js/home_sound.js); the pointer shows the volume -->
@@ -49,6 +49,7 @@ SANDBELLS
         </div>
       </div>
       <span class="home-sound-state" id="home-sound-state" aria-live="polite"></span>
+      <span class="home-clapper-state" id="home-clapper-state" aria-live="polite"></span>
       <input type="hidden" id="home-sound-csrf" value="{{ csrf_token }}">
     </div>
     <a id="home-chimes" class="home_menu_item" href="{% url 'chimes' %}" target="_top"
@@ -56,7 +57,25 @@ SANDBELLS
   </div>
   {% include "bells/iframe.html" %}
   {% include "bells/changes.html" %}
+<style>
+    #bell-circle .bell-clapper-hit:focus { outline: none; }
+    #bell-circle .bell-clapper-hit:focus-visible { stroke: #1a73e8; stroke-width: 2.5; }
+    .home-clapper-state {
+      position: absolute;
+      left: 50%;
+      bottom: 2px;
+      transform: translateX(-50%);
+      z-index: 3;
+      font: 13px/1.2 sans-serif;
+      color: #a00;
+      background: #fff;
+      text-align: center;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  </style>
 <script src="{% static 'js/home_sound.js' %}?v={{ git_hash }}"></script>
+<script src="{% static 'js/home_clapper.js' %}?v={{ git_hash }}"></script>
 {% endblock display %}
 
 

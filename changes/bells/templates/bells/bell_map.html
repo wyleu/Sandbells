@@ -189,7 +189,7 @@
   </form>
   <form method="post" id="pb-clear-form" action="{% url 'chime_bells_guide_clear' %}">{% csrf_token %}<input type="hidden" name="back" value="1"></form>
   {{ pb_data|json_script:"patchbay-data" }}
-  <script src="{% static 'js/bell_patchbay.js' %}"></script>
+  <script src="{% static 'js/bell_patchbay.js' %}?v=3"></script>
 
   <h2>Zynthian sound</h2>
   <div class="sound-bar" id="sound-bar" data-url="{% url 'chime_bells_sound' %}">
