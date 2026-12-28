@@ -160,3 +160,41 @@ test("a guide the Pico has not echoed yet is kept; a dead echo changes nothing",
   sameJson(PB.followLeds(guides, { live: true, panel: [[0, 0, 0]], panel_state: null }), []);
   sameJson(Object.keys(guides), ["4"]);
 });
+
+test("heartbeat patch_guide enables a channel the LED echo did not report", () => {
+  const PB = load();
+  const guides = {};
+  const hb = { stale: false, heartbeat: { body: { patch_guide: {
+    "1": { rgb: [48, 0, 0], stage: "wait_unplug" }, "8": { rgb: [8, 8, 8], stage: "wait_plug" } } } } };
+  sameJson(PB.followHeartbeat(guides, hb), []);
+  sameJson(Object.keys(guides).sort(), ["1", "8"]);
+  sameJson(guides[8].rgb, [8, 8, 8]);
+  const gone = { heartbeat: { body: { patch_guide: { "8": { rgb: [8, 8, 8], stage: "wait_plug" } } } } };
+  sameJson(PB.followHeartbeat(guides, gone), [1]);
+  sameJson(Object.keys(guides), ["8"]);
+  sameJson(PB.followHeartbeat(guides, { heartbeat: { body: {} } }), []);
+  sameJson(Object.keys(guides), ["8"]);
+});
+
+test("live LED echo patch_guide marks the channel guiding (its tick is enabled)", () => {
+  const PB = load();
+  const guides = {};
+  const st = ["link", "patch_guide", "empty", "empty", "empty", "empty", "empty", "empty", "patch_guide", "beat"];
+  PB.followLeds(guides, leds(st));
+  assert.equal(!!guides[1], true);
+  assert.equal(!!guides[8], true);
+  assert.equal(!!guides[2], false);
+});
+
+test("guiding mimic colour: saved screen colour as it is, echoed LED value mapped to the screen colour", () => {
+  const PB = load();
+  const display = { "8,8,8": "#7f8c8d", "48,0,0": "#d63031", "14,0,48": "#8e44ad" };
+  const brighten = (rgb) => "bright:" + rgb.join(",");
+  assert.equal(PB.guideColour({ screen: [127, 140, 141], rgb: [8, 8, 8] }, display, brighten), "rgb(127,140,141)");
+  assert.equal(PB.guideColour({ screen: [214, 48, 49], rgb: null }, display, brighten), "rgb(214,48,49)");
+  assert.equal(PB.guideColour({ rgb: [8, 8, 8] }, display, brighten), "#7f8c8d");
+  assert.equal(PB.guideColour({ rgb: [48, 0, 0] }, display, brighten), "#d63031");
+  assert.equal(PB.guideColour({ rgb: [14, 0, 48] }, display, brighten), "#8e44ad");
+  assert.equal(PB.guideColour({ rgb: [1, 2, 3] }, display, brighten), "bright:1,2,3");
+  assert.equal(PB.guideColour({ rgb: null }, display, brighten), "#f1c40f");
+});

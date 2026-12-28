@@ -135,21 +135,21 @@ class PatchbayPageTests(GuideFileMixin, TestCase):
         self.assertEqual(bell_on(1), 1)
         self.assertEqual(sent[0]["cmd"], "bellmap")
         self.assertEqual(sent[0]["map"], [1, 4, 5, 6, 8, 6, 7, 8])
-        self.assertEqual(sent[1], {"cmd": "patch_guide", "guides": {"5": [127, 140, 141]}})
-        self.assertEqual(patchbay.guides_load(), {"5": [127, 140, 141]})
+        self.assertEqual(sent[1], {"cmd": "patch_guide", "guides": {"5": [8, 8, 8]}})   # grey, tuned for the WS2813
+        self.assertEqual(patchbay.guides_load(), {"5": [127, 140, 141]})              # screen grey kept for the mimic
         self.assertEqual(ChannelMap.objects.filter(src=CM.SRC, ch=5).latest("valid_from").note,
                          patchbay.MAP_NOTE)
 
     def test_bell_without_a_head_guides_in_the_bell_colour(self):
         _r, sent = self.post_patched(self.form(chan={2: 6}))
         self.assertEqual(sent[1], {"cmd": "patch_guide",
-                                   "guides": {"6": patchbay.bell_rgb()[2]}})
+                                   "guides": {"6": [48, 8, 0]}})      # bell 2 is orange: tuned
 
     def test_dropping_on_a_used_channel_disconnects_the_old_bell(self):
         # bell 8 takes CH 2 from bell 4; bell 4 ends unpatched, CH 2 changed -> guide for bell 8
         _r, sent = self.post_patched(self.form(chan={8: 2, 4: None}))
         self.assertEqual(bell_on(2), 8)
-        self.assertEqual(sent[1]["guides"], {"2": [127, 140, 141]})
+        self.assertEqual(sent[1]["guides"], {"2": [8, 8, 8]})
 
     def test_unpatching_a_channel_clears_its_guide(self):
         patchbay.guides_store({"2": [1, 2, 3]})
@@ -162,7 +162,7 @@ class PatchbayPageTests(GuideFileMixin, TestCase):
         _r, sent = self.post_patched(self.form(chan={6: 7}))
         self.assertEqual(bell_on(7), 6)
         self.assertIsNone(bell_on(4))
-        self.assertIn({"cmd": "patch_guide", "guides": {"7": [142, 68, 173]}}, sent)
+        self.assertIn({"cmd": "patch_guide", "guides": {"7": [14, 0, 48]}}, sent)
         self.assertIn({"cmd": "patch_guide", "clear": [4]}, sent)
 
     def test_heads_move_between_bells_and_lead_colours_save(self):
@@ -408,3 +408,105 @@ class ChannelControlsTests(GuideFileMixin, TestCase):
                     {"cmd": "test_strike", "ch": True}, {"cmd": "test_strike", "ch": 3, "x": 1}):
             with self.assertRaises(ValueError, msg=doc):
                 serialheads.check_command(doc)
+
+
+class LedGuideColourTests(GuideFileMixin, TestCase):
+    """patch_guide sends WS2813 values: tuned red, orange, purple and grey; the guides
+    file keeps the screen colours for the web mimic."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("chime_bells")
+        for ch in range(1, 9):
+            ChannelMap.objects.create(src=CM.SRC, ch=ch, bell=ch, valid_from=LONG_AGO)
+        PhysicalHead.ensure_seeded()          # head n on no bell, lead colour n of the pack
+
+    def post_patched(self, data):
+        sent = []
+
+        def fake_send(line, path=None):
+            sent.append(json.loads(line.decode()))
+            return True
+        with mock.patch("events.serialheads.send_command", side_effect=fake_send):
+            r = self.client.post(self.url, data)
+        return r, sent
+
+    def form(self, chan):
+        state, hs, ver = patchbay.current()
+        data = {"patchbay": "1", CM.VERSION_FIELD: ver}
+        where = patchbay.channel_of_bell(state)
+        on = patchbay.lead_of_bell(hs)
+        for b in patchbay.BELLS:
+            c = chan.get(b, where.get(b))
+            data[patchbay.CHAN_FIELD % b] = "" if not c else str(c)
+            data[patchbay.HEAD_FIELD % b] = str(on[b].head_number) if b in on else ""
+        for h in hs:
+            data[patchbay.LEAD_FIELD % h.head_number] = h.lead_colour
+        return data
+
+    def swap(self, a, b):
+        """Swap the channels of bells a and b, with head a mounted on bell a."""
+        PhysicalHead.objects.filter(head_number=a).update(bell=a)
+        state, _hs, _v = patchbay.current()
+        where = patchbay.channel_of_bell(state)
+        return self.post_patched(self.form({a: where[b], b: where[a]}))
+
+    def guides_sent(self, sent):
+        out = {}
+        for doc in sent:
+            if doc.get("cmd") == "patch_guide":
+                out.update(doc.get("guides", {}))
+        return out
+
+    def test_tuned_table(self):
+        self.assertEqual(patchbay.TUNED_LED_RGB, {"red": [48, 0, 0], "orange": [48, 8, 0],
+                                                 "purple": [14, 0, 48], "grey": [8, 8, 8]})
+
+    def test_red_lead_is_sent_pure_red_but_remembered_as_screen_red(self):
+        PhysicalHead.objects.filter(head_number=1).update(bell=1, lead_colour="red")
+        _r, sent = self.swap(1, 2)
+        self.assertEqual(self.guides_sent(sent)["2"], [48, 0, 0])
+        self.assertEqual(patchbay.guides_load()["2"], [214, 48, 49])
+
+    def test_orange_purple_and_grey_bells_without_a_head_are_tuned_too(self):
+        for bell, other, led in ((2, 3, [48, 8, 0]), (6, 7, [14, 0, 48]), (8, 1, [8, 8, 8])):
+            patchbay.guides_store({})
+            ChannelMap.objects.filter(src=CM.SRC).delete()
+            for ch in range(1, 9):
+                ChannelMap.objects.create(src=CM.SRC, ch=ch, bell=ch, valid_from=LONG_AGO)
+            state, _hs, _v = patchbay.current()
+            where = patchbay.channel_of_bell(state)
+            _r, sent = self.post_patched(self.form({bell: where[other], other: where[bell]}))
+            self.assertEqual(self.guides_sent(sent)[str(where[other])], led, bell)
+            self.assertEqual(patchbay.guides_load()[str(where[other])], patchbay.bell_rgb()[bell], bell)
+
+    def test_other_lead_colours_are_sent_as_before(self):
+        for bell, lead in ((3, "yellow"), (4, "green"), (5, "blue"), (7, "pink")):
+            PhysicalHead.objects.filter(head_number=bell).update(bell=bell, lead_colour=lead)
+            heads = patchbay.heads_now()
+            self.assertEqual(patchbay.guide_led_rgb(bell, heads), patchbay.guide_colour(bell, heads), lead)
+        for head, lead in ((9, "black"), (10, "white")):
+            PhysicalHead.objects.filter(head_number=head).update(bell=6, lead_colour=lead)
+            heads = patchbay.heads_now()
+            self.assertEqual(patchbay.guide_led_rgb(6, heads), patchbay._hex_rgb(patchbay.LEAD_HEX[lead]))
+            PhysicalHead.objects.filter(head_number=head).update(bell=None)
+
+    def test_page_data_maps_echoed_led_values_back_to_screen_colours(self):
+        body = self.client.get(self.url).content.decode()
+        m = re.search(r'<script id="patchbay-data" type="application/json">(.*?)</script>', body, re.S)
+        table = json.loads(m.group(1))["guideDisplay"]
+        self.assertEqual(table["8,8,8"], "#7f8c8d")
+        self.assertEqual(table["48,0,0"], "#d63031")
+        self.assertEqual(table["48,8,0"], "#e67e22")
+        self.assertEqual(table["14,0,48"], "#8e44ad")
+        self.assertEqual(table["43,48,48"], "#7f8c8d")      # grey as an older save left it
+
+    def test_saved_guides_reach_the_page_after_save_and_push(self):
+        r, _sent = self.swap(1, 2)
+        self.assertEqual(r.status_code, 302)
+        body = self.client.get(self.url).content.decode()
+        m = re.search(r'<script id="patchbay-data" type="application/json">(.*?)</script>', body, re.S)
+        guides = json.loads(m.group(1))["guides"]
+        self.assertEqual(sorted(guides), ["1", "2"])
+        for ch in range(1, 9):
+            self.assertIn('id="pb-accept-%d"' % ch, body)

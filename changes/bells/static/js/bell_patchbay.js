@@ -93,7 +93,7 @@
       if (on) {
         if (!g) { g = guides[ch] = { rgb: null, seen: false }; }
         g.seen = true;
-        if (p[ch]) g.rgb = p[ch];
+        if (p[ch]) g.rgb = p[ch];   /* the Pico's LED value; the screen colour stays in g.screen */
       } else if (g && g.seen) {
         delete guides[ch];
         cleared.push(ch);
@@ -102,9 +102,55 @@
     return cleared;
   }
 
+  /* The concentrator's heartbeat body carries "patch_guide" {"<ch>": {rgb, stage}} while
+   * any channel awaits its replug.  Used when the LED echo is not live, so a channel the
+   * concentrator is flashing still gets its tick enabled.
+   * Adds channels the heartbeat lists; drops a channel the heartbeat showed before and
+   * no longer lists (the replug happened).  A heartbeat without patch_guide changes nothing.
+   * Returns the channels cleared. */
+  function followHeartbeat(guides, d) {
+    var cleared = [];
+    var hb = d && d.heartbeat && d.heartbeat.body;
+    var pg = hb && hb.patch_guide;
+    if (!pg || typeof pg !== "object" || Array.isArray(pg)) return cleared;
+    CHANNELS.forEach(function (ch) {
+      var item = pg[String(ch)];
+      var g = guides[ch];
+      if (item && typeof item === "object") {
+        if (!g) { g = guides[ch] = { rgb: null, seen: false }; }
+        g.seenHb = true;
+        if (!g.screen && !g.rgb && item.rgb && item.rgb.length === 3) g.rgb = item.rgb;
+      } else if (g && g.seenHb) {
+        delete guides[ch];
+        cleared.push(ch);
+      }
+    });
+    return cleared;
+  }
+
+  /* CSS colour for a guiding mimic LED.
+   * screen: the saved guide's screen [r, g, b] (0..255), shown as it is.
+   * rgb: the concentrator's LED value (0..48), looked up in display (LED "r,g,b" -> '#rrggbb')
+   *      so grey stays grey and the tuned colours keep their screen colour;
+   *      an unknown LED value is brightened as the live mimic dots are. */
+  function guideColour(g, display, brighten) {
+    if (g && g.screen && g.screen.length === 3) {
+      return "rgb(" + g.screen[0] + "," + g.screen[1] + "," + g.screen[2] + ")";
+    }
+    var rgb = g && g.rgb;
+    if (!rgb || rgb.length !== 3) return "#f1c40f";
+    if (Math.max(rgb[0], rgb[1], rgb[2]) > 48) {
+      return "rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ")";
+    }
+    var hit = display && display[rgb[0] + "," + rgb[1] + "," + rgb[2]];
+    if (hit) return hit;
+    return brighten(rgb);
+  }
+
   var api = { patch: patch, unplug: unplug, setHead: setHead, cycleLead: cycleLead,
               oneToOne: oneToOne, bellOn: bellOn, same: same, copy: copy,
-              unplugChannel: unplugChannel, followLeds: followLeds };
+              unplugChannel: unplugChannel, followLeds: followLeds,
+              followHeartbeat: followHeartbeat, guideColour: guideColour };
   global.BellPatchbay = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
@@ -416,7 +462,8 @@
     var board = $("patchbay");
     var clearUrl = board.getAttribute("data-guide-clear-url");
     var ringUrl = board.getAttribute("data-ring-url");
-    var guides = {};          // ch -> {rgb, seen}
+    var guides = {};          // ch -> {rgb, screen, seen, seenHb}
+    var echoLive = false;     // the LED echo is live: it, not the heartbeat, follows the guides
     var blinkOff = false;
 
     function csrfToken() {
@@ -440,9 +487,8 @@
       x.send(JSON.stringify(body));
     }
 
-    function guideCss(rgb) {
-      if (!rgb) return "#f1c40f";
-      return cssColour(rgb);
+    function guideCss(g) {
+      return guideColour(g, data.guideDisplay, cssColour);
     }
 
     function showGuides() {
@@ -455,7 +501,7 @@
         sock.classList.toggle("guiding", on);
         dot.classList.toggle("guiding", on);
         dot.classList.toggle("off", on && blinkOff);
-        if (on) dot.style.setProperty("--guide", guideCss(g.rgb));
+        if (on) dot.style.setProperty("--guide", guideCss(g));
         else dot.style.removeProperty("--guide");
         if (tick) { tick.disabled = !on; tick.classList.toggle("waiting", on); }
         if (badge) badge.hidden = !on;
@@ -466,8 +512,9 @@
 
     function startGuide(ch, rgb) {
       var g = guides[ch];
-      if (!g) guides[ch] = { rgb: rgb || null, seen: false };
+      if (!g) g = guides[ch] = { rgb: rgb || null, screen: null, seen: false };
       else if (rgb) g.rgb = rgb;
+      if (rgb) g.screen = rgb;          /* saved guides are screen colours */
     }
 
     Object.keys(data.guides || {}).forEach(function (k) {
@@ -484,6 +531,7 @@
 
     function accept(ch) {
       if (!guides[ch]) return;
+      /* always tell the concentrator, even if this page did not start the flash */
       delete guides[ch];
       showGuides();
       postJson(clearUrl, { channel: ch }, function (status, reply) {
@@ -524,6 +572,14 @@
           $("pb-live-map").textContent = (hb.bm || []).join(", ") || "–";
           var ok = d.connected !== false && !d.stale && !!d.heartbeat;
           $("pb-usb").textContent = ok ? "USB OK" : "USB –";
+          if (!echoLive && d && d.heartbeat && !d.stale) {
+            var cleared = followHeartbeat(guides, d);
+            if (cleared.length) {
+              say("CH " + cleared.join(", ") + ": replug seen, flash cleared.");
+              cleared.forEach(function (ch) { postJson(clearUrl, { channel: ch }, function () {}); });
+            }
+            showGuides();
+          }
         }).catch(function () {});
     }
     status();
@@ -539,6 +595,7 @@
       fetch("/events/api/leds/", { cache: "no-store" }).then(function (r) { return r.json(); })
         .then(function (d) {
           var liveOn = !!(d && d.live && d.panel);
+          echoLive = liveOn;
           $("pb-live").classList.toggle("on", liveOn);
           if (!liveOn) return;
           var p = d.panel;

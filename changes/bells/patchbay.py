@@ -109,13 +109,78 @@ def lead_of_bell(heads):
     return {h.bell: h for h in heads if h.bell in BELLS}
 
 
+# WS2813 guide colours for the four leads that looked wrong on the strip
+# (red went purple, orange went yellow, purple looked pink, grey was too bright).
+# sandswing passes any [r, g, b] whose largest component is <= 48 straight through.
+LED_GUIDE_PEAK = 48
+TUNED_LED_RGB = {
+    "red": [48, 0, 0],
+    "orange": [48, 8, 0],
+    "purple": [14, 0, 48],
+    "grey": [8, 8, 8],
+}
+
+
+def guide_name(bell, heads):
+    """The colour name a bell's guide stands for: its mounted head's lead colour,
+    else the bell's own cable colour."""
+    h = lead_of_bell(heads).get(bell)
+    if h is not None and h.lead_colour in LEAD_HEX:
+        return h.lead_colour
+    return bell_map.cable_names().get(bell)
+
+
 def guide_colour(bell, heads):
-    """[r, g, b] sRGB for a bell's guide flash: its mounted head's lead colour, else
-    the bell's own colour."""
+    """[r, g, b] sRGB (screen colour) for a bell's guide flash: its mounted head's
+    lead colour, else the bell's own colour.  Kept for the web mimic and the
+    guides file; the Pico gets guide_led_rgb()."""
     h = lead_of_bell(heads).get(bell)
     if h is not None and h.lead_colour in LEAD_HEX:
         return _hex_rgb(LEAD_HEX[h.lead_colour])
     return bell_rgb().get(bell, [255, 255, 255])
+
+
+def guide_led_rgb(bell, heads):
+    """[r, g, b] sent to the concentrator for a bell's guide flash.
+    Red, orange, purple and grey use the tuned WS2813 values; every other colour
+    is the screen colour, which the Pico scales to panel brightness as before."""
+    name = guide_name(bell, heads)
+    if name in TUNED_LED_RGB:
+        return list(TUNED_LED_RGB[name])
+    return guide_colour(bell, heads)
+
+
+def _pico_scale(rgb):
+    """What sandswing scale_guide_rgb() makes of a 0..255 colour (peak 48)."""
+    m = max(rgb)
+    if m <= LED_GUIDE_PEAK:
+        return list(rgb)
+    out = []
+    for c in rgb:
+        if c <= 0:
+            out.append(0)
+        else:
+            v = int(c * LED_GUIDE_PEAK / m + 0.5)
+            out.append(v if v >= 1 else 1)
+    return out
+
+
+def guide_display_map():
+    """LED value the concentrator echoes -> screen '#rrggbb' for the web mimic.
+    Covers the tuned values, the old scaled lead colours and the scaled bell colours."""
+    out = {}
+    bells = bell_rgb()
+    names = bell_map.cable_names()
+    for n, rgb in bells.items():
+        out[tuple(_pico_scale(rgb))] = "#%02x%02x%02x" % tuple(rgb)
+        if names.get(n) in TUNED_LED_RGB:
+            out[tuple(TUNED_LED_RGB[names[n]])] = "#%02x%02x%02x" % tuple(rgb)
+    for name, h in LEAD_HEX.items():
+        rgb = _hex_rgb(h)
+        out[tuple(_pico_scale(rgb))] = h
+        if name in TUNED_LED_RGB:
+            out[tuple(TUNED_LED_RGB[name])] = h
+    return {",".join(str(c) for c in k): v for k, v in sorted(out.items())}
 
 
 # ---- page data -----------------------------------------------------------------
@@ -154,6 +219,7 @@ def page_context():
         "leadHex": LEAD_HEX,
         "leadOrder": list(LEAD_COLOURS),
         "bellRgb": {str(n): v for n, v in bell_rgb().items()},
+        "guideDisplay": guide_display_map(),
         "guides": guides_load(),
     }
     return {"pb_bells": bells, "pb_sockets": sockets, "pb_heads": head_rows,
@@ -250,10 +316,12 @@ def save(post):
     pushed = CM.push_map_to_concentrator(dict(new_bells), delays)
     guides = {ch: guide_colour(new_bells[ch], heads_after)
               for ch in changed if new_bells[ch] is not None}
+    led_guides = {ch: guide_led_rgb(new_bells[ch], heads_after)
+                  for ch in guides}
     cleared = [ch for ch in changed if new_bells[ch] is None]
     guide_sent = None
     if guides or cleared:
-        guide_sent = send_guides(guides, cleared)
+        guide_sent = send_guides(guides, cleared, led_guides=led_guides)
     return {"changed": changed, "guides": guides, "cleared": cleared,
             "pushed": pushed, "guide_sent": guide_sent, "heads_changed": heads_changed}
 
@@ -269,12 +337,15 @@ def send_doc(doc, sock_path=None):
     return True, None
 
 
-def send_guides(guides, cleared=(), sock_path=None):
-    """Send the new guides, clear the channels that lost their bell, remember the result."""
+def send_guides(guides, cleared=(), sock_path=None, led_guides=None):
+    """Send the new guides, clear the channels that lost their bell, remember the result.
+    guides: channel -> screen [r, g, b], remembered for the web mimic.
+    led_guides: channel -> WS2813 [r, g, b] sent to the concentrator (default: guides)."""
     ok, why = True, None
     if guides:
+        send_rgb = guides if led_guides is None else led_guides
         ok, why = send_doc({"cmd": EC.SERIAL_CMD_PATCH_GUIDE,
-                            "guides": {str(ch): list(rgb) for ch, rgb in sorted(guides.items())}},
+                            "guides": {str(ch): list(send_rgb[ch]) for ch in sorted(guides)}},
                            sock_path)
     if cleared:
         ok2, why2 = send_doc({"cmd": EC.SERIAL_CMD_PATCH_GUIDE, "clear": sorted(cleared)}, sock_path)
