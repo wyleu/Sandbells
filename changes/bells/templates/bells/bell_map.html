@@ -20,7 +20,7 @@
   .pb-btn.primary { background: #1f6f43; border-color: #175634; color: #fff; }
   .pb-btn.primary.dirty { background: #d35400; border-color: #a04000; box-shadow: 0 0 0 4px #f5cba7; }
   .pb-btn[hidden] { display: none; }
-  .pb-msg { font-size: 1.2rem; padding: 0.5rem 1rem; border-radius: 0.4rem; margin: 0.6rem 1.2rem 0; }
+  .pb-msg { position: absolute; left: 1.2rem; right: 1.2rem; bottom: 0.1rem; z-index: 3; font-size: 1.2rem; padding: 0.5rem 1rem; border-radius: 0.4rem; margin: 0.6rem 1.2rem 0; }
   .pb-msg.success { background: #d8f0dc; }
   .pb-msg.error { background: #f6d3d3; }
   .pb-msg.warning { background: #fbeec4; }
@@ -61,6 +61,13 @@
   .pb-ctl .pb-c-tick.waiting { background: #f1c40f; border-color: #fff3b0; color: #1c1c1c; opacity: 1; }
   .pb-ctl .pb-c-ring.rang { background: #2ecc71; border-color: #d5f5e3; color: #0d2b18; }
   .pb-ctl .pb-c-ring.failed { background: #c0392b; border-color: #f5b7b1; color: #fff; }
+  /* Per-channel timing delay under Unplug / tick / Ring: the value in ms, then -10 and +10. */
+  .pb-delay { grid-column: 1 / span 2; display: grid; grid-template-columns: 1fr 1fr;
+              gap: 0.2rem 0.25rem; border-top: 1px solid #555b61; margin-top: 0.2rem; padding-top: 0.25rem; }
+  .pb-delay-value { grid-column: 1 / span 2; text-align: center; border-radius: 0.4rem; padding: 0.1rem 0;
+                    font-size: 1.2rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pb-delay.changed .pb-delay-value { background: #f1c40f; color: #1c1c1c; }
+  .pb-ctl .pb-c-delay { height: 2.5rem; font-size: 1.15rem; touch-action: manipulation; }
   /* Awaiting replug: the mimic LED blinks in the guide colour (opacity only, light on a Pi 3),
      and the socket gets a dashed amber outline and a "Plug?" badge. */
   .pb-led.guiding { background: var(--guide, #f1c40f) !important; }
@@ -94,7 +101,7 @@
            display: inline-block; padding: 0; cursor: pointer; }
   .pb-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 1rem 1.2rem 0;
              background: #e7e1d5; border: 2px solid #cfc7b7; border-radius: 0.7rem; padding: 0.6rem 1rem; }
-  .pb-tray .tl { font-size: 1.1rem; font-weight: 700; margin-right: 0.6rem; line-height: 1.2; }
+  .pb-tray .tl { white-space: nowrap; font-size: 1.1rem; font-weight: 700; margin-right: 0.6rem; line-height: 1.2; }
   .pb-chip { display: flex; align-items: center; gap: 0.5rem; background: #fff; border: 2px solid #bdb5a6;
              border-radius: 0.6rem; padding: 0.35rem 0.7rem 0.35rem 0.4rem; font-weight: 700; }
   .pb-chip .nm { font-weight: 600; color: #555b60; }
@@ -110,16 +117,100 @@
   .bell-map .sound-state { font-size: 1.2rem; opacity: 0.85; flex-basis: 100%; min-height: 1.5rem; }
   .bell-map h2 { font-size: 1.7rem; margin: 1.2rem 0 0.6rem; }
   .bell-map .note { font-size: 1.1rem; opacity: 0.75; margin-top: 0.8rem; }
+
+  /* Kiosk fit: the whole page on one 1920x1080 HDMI screen, no scrolling.
+     The title moves into the status strip, the lead lane is shorter, and
+     the sound controls share the spare-heads row. */
+  main { padding-top: 0.4rem; padding-bottom: 0.4rem; }
+  .bell-map h1.pb-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; }
+  .pb { margin: 0; padding-bottom: 0.5rem; }
+  .pb-strip { padding: 0.4rem 1.2rem; }
+  .pb-name { font-size: 1.3rem; font-weight: 700; margin-right: 0.4rem; }
+  .pb-lab { margin-top: 0.4rem; }
+  .pb-lane { height: 7rem; }
+  .pb-lane { z-index: 0; }
+  .pb-lab-bells { position: relative; z-index: 1; width: max-content; background: #f3efe7; padding-right: 0.4rem; }
+  .pb-bottom { display: flex; align-items: stretch; gap: 0.8rem; margin: 0.6rem 1.2rem 0; }
+  .pb-bottom .pb-tray { flex: 1 1 auto; margin: 0; min-width: 0; }
+  .bell-map .pb-bottom .sound-bar { flex: 0 0 auto; flex-wrap: nowrap; gap: 0.5rem 0.9rem;
+                                    padding: 0.3rem 0.8rem; margin: 0; }
+  .bell-map .pb-bottom .sound-mute { font-size: 1.3rem; padding: 0.35rem 1.2rem; min-width: 7rem; border-width: 2px; }
+  .bell-map .pb-bottom .sound-vol { font-size: 1.2rem; gap: 0.5rem; flex-wrap: nowrap; }
+  .bell-map .pb-bottom .sound-range { width: 11rem; height: 2.2rem; }
+  .bell-map .pb-bottom .sound-pct { font-size: 1.3rem; min-width: 3.6rem; }
+  .bell-map .pb-bottom .sound-state { display: none; }
+  .pb-hint { margin-top: 0.35rem; }
+  /* Shorter screens (1280x720): tighter rows, spare heads on one line, still no scrolling. */
+  @media (max-height: 50rem) {
+    header.topbar { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+    main { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+    .pb { padding-bottom: 0.3rem; }
+    .pb-strip { padding: 0.25rem 1rem; }
+    .pb-btn { padding: 0.35rem 1rem; }
+    .pb-lab { margin: 0.2rem 1.4rem 0.15rem; }
+    .pb-rack { padding: 0.25rem 0 0.3rem; }
+    .pb-led { margin: 0.05rem auto 0.1rem; }
+    .pb-rj { height: 2.6rem; margin-top: 0.15rem; }
+    .pb-ctl { margin-top: 1.3rem; margin-bottom: 0.25rem; }
+    .pb-ctl button { height: 2.1rem; }
+    .pb-ctl .pb-c-delay { height: 2.2rem; }
+    .pb-delay { padding-top: 0.2rem; margin-top: 0.1rem; }
+    .pb-lane { height: 3.2rem; }
+    .pb-band { padding: 0.25rem 0; }
+    .pb-band .bn { font-size: 1.9rem; }
+    .pb-head { margin-top: 0.3rem; margin-bottom: 0.2rem; }
+    .pb-lead { padding-bottom: 0.3rem; }
+    .pb-bottom { margin-top: 0.35rem; }
+    .pb-tray { padding: 0.3rem 0.6rem; gap: 0.4rem; flex-wrap: nowrap; }
+    .pb-tray .tl { margin-right: 0.2rem; }
+    .pb-chip { padding: 0.25rem 0.45rem 0.25rem 0.3rem; gap: 0.35rem; }
+    .bell-map .pb-bottom .sound-bar { padding: 0.3rem 0.5rem; gap: 0.4rem 0.5rem; }
+    .bell-map .pb-bottom .sound-mute { padding: 0.35rem 0.8rem; min-width: 5.5rem; }
+    .bell-map .pb-bottom .sound-range { width: 7rem; }
+    .pb-hint { margin-top: 0.2rem; font-size: 0.95rem; }
+  }
+  /* 1280x720 and similar: compact the rack, cards and bottom row to fit without scrolling. */
+  @media (max-height: 47rem) {
+    .pb-lab { display: none; }
+    .pb-rack { margin-top: 0.3rem; }
+    .pb-rj { height: 2.1rem; }
+    .pb-empty { margin-top: 0.8rem; }
+    .pb-ctl { margin-top: 1rem; gap: 0.2rem; }
+    .pb-ctl button { height: 1.9rem; }
+    .pb-ctl .pb-c-delay { height: 2rem; }
+    .pb-delay-value { font-size: 1.05rem; }
+    .pb-lane { height: 2.2rem; }
+    .pb-bell { padding-top: 1.4rem; }
+    .pb-stub { height: 1.4rem; }
+    .pb-bells { margin-top: -1.6rem; }
+    .pb-lane svg { height: calc(100% + 1.6rem); }
+    .pb-band { padding: 0.15rem 0; }
+    .pb-band .bn { font-size: 1.7rem; }
+    .pb-head { margin: 0.2rem 0.4rem 0.15rem; width: calc(100% - 0.8rem); padding: 0.15rem 0.3rem; }
+    .pb-lead { padding: 0.1rem 0 0.2rem; min-height: 1.3rem; }
+    .pb-bottom { margin-top: 0.25rem; }
+    .pb-hint { margin-top: 0.15rem; min-height: 1.1rem; }
+    /* six spare heads must stay left of the sound controls */
+    .pb-tray { gap: 0.3rem; padding-left: 0.5rem; padding-right: 0.5rem; }
+    .pb-chip { font-size: 0.9rem; padding: 0.2rem 0.3rem 0.2rem 0.25rem; gap: 0.25rem; }
+    .pb-tray { gap: 0.25rem; }
+    .pb-tray .tl { font-size: 1rem; }
+    .bell-map .pb-bottom .sound-bar { gap: 0.3rem 0.4rem; padding: 0.25rem 0.4rem; }
+    .bell-map .pb-bottom .sound-mute { padding: 0.3rem 0.6rem; min-width: 4.8rem; font-size: 1.15rem; }
+    .bell-map .pb-bottom .sound-range { width: 6rem; }
+    .bell-map .pb-bottom .sound-vol { font-size: 1.05rem; }
+  }
 </style>
 {% endblock %}
 {% block main %}
 <div class="bell-map">
-  <h1>Bell mapping</h1>
+  <h1 class="pb-title">Bell mapping</h1>
   <form method="post" id="patchbay-form" action="{% url 'chime_bells' %}">{% csrf_token %}
   <input type="hidden" name="patchbay" value="1">
   <input type="hidden" name="{{ version_field }}" value="{{ pb_version }}">
   <div class="pb" id="patchbay" data-guide-clear-url="{% url 'chime_bells_guide_clear' %}" data-ring-url="{% url 'chime_bells_ring' %}">
     <div class="pb-strip">
+      <span class="pb-name">Bell mapping</span>
       <div class="pb-stat"><span class="pb-live" id="pb-live" title="USB LED echo"></span>
         Concentrator <span id="pb-uid">–</span> · <span id="pb-nch">8</span> ch · <span id="pb-usb">USB –</span></div>
       <div class="pb-stat" id="pb-pico" style="font-weight:500;font-size:1.05rem">Pico map: <span id="pb-live-map">–</span></div>
@@ -151,6 +242,13 @@
                   title="Accept / clear replug flash" aria-label="Accept channel {{ s.ch }}" disabled>&#10003;</button>
           <button type="button" class="pb-c-ring" data-ring="{{ s.ch }}" id="pb-ring-{{ s.ch }}"
                   title="Ring a test strike on CH {{ s.ch }}" aria-label="Ring channel {{ s.ch }}">Ring</button>
+          <div class="pb-delay" id="pb-delaybox-{{ s.ch }}" role="group" aria-label="Timing delay for channel {{ s.ch }}"
+               title="Delay holds back this channel's note ({{ delay_min }} to {{ delay_max }} ms)">
+            <output class="pb-delay-value" id="pb-delayval-{{ s.ch }}">{{ s.delay_ms }} ms</output>
+            <input type="hidden" name="{{ s.delay_field }}" id="pb-delay-{{ s.ch }}" value="{{ s.delay_ms }}">
+            {% for d in s.delay_buttons %}{% if d.step == delay_fine_minus or d.step == delay_fine_plus %}<button type="button" class="pb-c-delay" data-delay-ch="{{ s.ch }}" data-delay-step="{{ d.step }}"
+                    aria-label="CH {{ s.ch }} delay {{ d.label }}"{% if d.disabled %} disabled{% endif %}>{{ d.short }}</button>{% endif %}{% endfor %}
+          </div>
         </div>
       </div>
       {% endfor %}
@@ -158,7 +256,7 @@
 
     <div class="pb-lane" id="pb-lane"><svg id="pb-svg" aria-hidden="true"></svg></div>
 
-    <div class="pb-lab">Bells</div>
+    <div class="pb-lab pb-lab-bells">Bells</div>
     <div class="pb-grid pb-bells" id="pb-bells">
       {% for b in pb_bells %}
       <div class="pb-bell" data-bell="{{ b.bell }}">
@@ -181,18 +279,11 @@
     </div>
     {% for h in pb_heads %}<input type="hidden" name="{{ h.lead_field }}" id="pb-leadval-{{ h.n }}" value="{{ h.lead }}">{% endfor %}
 
+    <div class="pb-bottom">
     <div class="pb-tray" id="pb-tray">
-      <div class="tl">Spare heads<br><span id="pb-fitted" style="font-weight:600">{{ pb_fitted }} of {{ pb_total }} fitted</span></div>
+      <div class="tl"><span class="tl-name">Spare heads</span><br><span id="pb-fitted" style="font-weight:600">{{ pb_fitted }} of {{ pb_total }} fitted</span></div>
     </div>
-    <p class="pb-hint" id="pb-hint">Drag a bell's plug up to a channel, or tap the plug and then the channel. Dropping on a used channel unplugs its old lead. Drag a plugged lead off its socket, or press &times;, to unplug it.</p>
-  </div>
-  </form>
-  <form method="post" id="pb-clear-form" action="{% url 'chime_bells_guide_clear' %}">{% csrf_token %}<input type="hidden" name="back" value="1"></form>
-  {{ pb_data|json_script:"patchbay-data" }}
-  <script src="{% static 'js/bell_patchbay.js' %}?v=3"></script>
-
-  <h2>Zynthian sound</h2>
-  <div class="sound-bar" id="sound-bar" data-url="{% url 'chime_bells_sound' %}">
+  <div class="sound-bar" aria-label="Zynthian sound" id="sound-bar" data-url="{% url 'chime_bells_sound' %}">
     <button type="button" class="sound-mute{% if sound.mute %} is-muted{% endif %}" id="sound-mute"
             aria-pressed="{% if sound.mute %}true{% else %}false{% endif %}">{% if sound.mute %}Unmute{% else %}Mute{% endif %}</button>
     <label class="sound-vol" for="sound-range">Volume
@@ -201,9 +292,14 @@
     </label>
     <span class="sound-state" id="sound-state" aria-live="polite">{% if sound.available %}{% if sound.stale %}Pico sound: last known (heartbeat {{ sound.age_s }} s ago).{% else %}Pico: volume {{ sound.percent }} %{% if sound.mute %}, muted{% endif %} (heartbeat {{ sound.age_s }} s ago).{% endif %}{% else %}Pico sound: {{ sound.reason }}.{% endif %}</span>
   </div>
+    </div>
+    <p class="pb-hint" id="pb-hint">Drag a bell's plug up to a channel, or tap the plug and then the channel. Dropping on a used channel unplugs its old lead. Drag a plugged lead off its socket, or press &times;, to unplug it.</p>
+  </div>
+  </form>
+  <form method="post" id="pb-clear-form" action="{% url 'chime_bells_guide_clear' %}">{% csrf_token %}<input type="hidden" name="back" value="1"></form>
+  {{ pb_data|json_script:"patchbay-data" }}
+  <script src="{% static 'js/bell_patchbay.js' %}?v=5"></script>
+
   <script src="{% static 'js/midi_vol.js' %}"></script>
-  <p class="note">Older mappings are kept; strokes are shown with the mapping that applied at the time.
-    Times are {{ tz_name }}. The eight bells run from 1 (treble, {{ treble_note }}) to 8 (tenor, {{ tenor_note }});
-    every bell is sent on USB MIDI channel {{ usb_channel }}.</p>
 </div>
 {% endblock %}

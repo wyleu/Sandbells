@@ -48,6 +48,16 @@ FORM_MARK = "patchbay"                 # hidden field: this POST is the patchbay
 VERSION_FIELD = CM.VERSION_FIELD
 CHAN_FIELD = "chan-%d"                 # per bell: the channel it is patched to, or ""
 HEAD_FIELD = "head-%d"                 # per bell: the head mounted on it, or ""
+DELAY_FIELD = CM.DELAY_FIELD           # per channel: MIDI Note On delay in ms
+DELAY_FINE_STEP_MS = 10
+DELAY_COARSE_STEP_MS = 50
+NO_DELAY_STEP = 0
+DELAY_DIRECTIONS = ((-1, "−"), (1, "+"))
+DELAY_STEPS = tuple(
+    {"step": sign * step, "label": "%s %d ms" % (symbol, step), "short": "%s %d" % (symbol, step)}
+    for step in (DELAY_FINE_STEP_MS, DELAY_COARSE_STEP_MS)
+    for sign, symbol in DELAY_DIRECTIONS
+)
 LEAD_FIELD = "lead-%d"                 # per head: its lead colour
 VERSION_LEN = CM.VERSION_LEN
 ONE_MS = CM.ONE_MS
@@ -207,7 +217,15 @@ def page_context():
     sockets = []
     for ch in CHANNELS:
         b = state.bells[ch] if state.bells[ch] in BELLS else None
-        sockets.append({"ch": ch, "bell": b, "delay_ms": state.delays[ch]})
+        delay = state.delays[ch]
+        buttons = []
+        for d in DELAY_STEPS:
+            step = d["step"]
+            at_limit = ((step < NO_DELAY_STEP and delay <= CM.DELAY_MIN_MS) or
+                        (step > NO_DELAY_STEP and delay >= CM.DELAY_MAX_MS))
+            buttons.append(dict(d, disabled=at_limit))
+        sockets.append({"ch": ch, "bell": b, "delay_ms": delay,
+                        "delay_field": DELAY_FIELD % ch, "delay_buttons": buttons})
     head_rows = [{"n": h.head_number, "lead": h.lead_colour, "bell": h.bell,
                   "hex": LEAD_HEX.get(h.lead_colour, "#888888"),
                   "lead_field": LEAD_FIELD % h.head_number} for h in heads]
@@ -221,6 +239,9 @@ def page_context():
         "bellRgb": {str(n): v for n, v in bell_rgb().items()},
         "guideDisplay": guide_display_map(),
         "guides": guides_load(),
+        "delays": {str(ch): state.delays[ch] for ch in CHANNELS},
+        "delayLimits": {"min": CM.DELAY_MIN_MS, "max": CM.DELAY_MAX_MS},
+        "delaySteps": [d["step"] for d in DELAY_STEPS],
     }
     return {"pb_bells": bells, "pb_sockets": sockets, "pb_heads": head_rows,
             "pb_fitted": fitted, "pb_total": len(HEADS), "pb_version": version,
@@ -273,6 +294,21 @@ def parse(post, heads):
     return chan, head_of, leads
 
 
+def parse_delays(post, old):
+    """Channel delays from the form.  A form without a channel's delay keeps its saved one."""
+    delays = dict(old)
+    for ch in CHANNELS:
+        name = DELAY_FIELD % ch
+        if name not in post:
+            continue
+        label = "Channel %d" % ch
+        if (post.get(name) or "").strip() == "":
+            raise MappingError("%s: delay must be a whole number between %d and %d ms"
+                               % (label, CM.DELAY_MIN_MS, CM.DELAY_MAX_MS))
+        delays[ch] = CM._pick_delay(post, name, label)
+    return delays
+
+
 def save(post):
     """Check and save the patchbay form, push the map, send the guides.
     -> dict(changed=[channels], guides={ch: [r,g,b]}, cleared=[ch], pushed=(ok, why),
@@ -283,17 +319,21 @@ def save(post):
             raise StaleError("The records changed since this page was opened. "
                              "It has been reloaded; check it and press Save again.")
         chan, head_of, leads = parse(post, heads)
+        delays = parse_delays(post, state.delays)
         new_bells = {ch: None for ch in CHANNELS}
         for n in BELLS:
             if chan[n] is not None:
                 new_bells[chan[n]] = n
         now = timezone.now()
         changed = [ch for ch in CHANNELS if new_bells[ch] != state.bells[ch]]
-        for ch in changed:
+        delays_changed = [ch for ch in CHANNELS if delays[ch] != state.delays[ch]]
+        for ch in CHANNELS:
+            if ch not in changed and ch not in delays_changed:
+                continue
             latest = ChannelMap.objects.filter(src=CM.SRC, ch=ch).order_by("-valid_from").first()
             when = now if latest is None else max(now, latest.valid_from + ONE_MS)
             ChannelMap.objects.create(src=CM.SRC, ch=ch, bell=new_bells[ch],
-                                      delay_ms=state.delays[ch], valid_from=when, note=MAP_NOTE)
+                                      delay_ms=delays[ch], valid_from=when, note=MAP_NOTE)
         heads_changed = False
         for h in heads:
             bell = next((n for n in BELLS if head_of[n] == h.head_number), None)
@@ -311,7 +351,6 @@ def save(post):
                 lead = leads.get(h.head_number, h.lead_colour)
                 PhysicalHead.objects.filter(pk=h.pk).update(bell=bell, lead_colour=lead)
         heads_after = heads_now()
-        delays = dict(state.delays)
 
     pushed = CM.push_map_to_concentrator(dict(new_bells), delays)
     guides = {ch: guide_colour(new_bells[ch], heads_after)
@@ -323,7 +362,8 @@ def save(post):
     if guides or cleared:
         guide_sent = send_guides(guides, cleared, led_guides=led_guides)
     return {"changed": changed, "guides": guides, "cleared": cleared,
-            "pushed": pushed, "guide_sent": guide_sent, "heads_changed": heads_changed}
+            "pushed": pushed, "guide_sent": guide_sent, "heads_changed": heads_changed,
+            "delays_changed": delays_changed}
 
 
 # ---- guides to the concentrator ------------------------------------------------

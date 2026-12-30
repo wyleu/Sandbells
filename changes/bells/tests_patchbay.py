@@ -603,4 +603,132 @@ class HomeClapperRingTests(GuideFileMixin, TestCase):
 
     def test_bell_map_page_cache_busts_the_patchbay_script(self):
         body = self.client.get(reverse("chime_bells")).content.decode()
-        self.assertIn("js/bell_patchbay.js?v=3", body)
+        self.assertIn("js/bell_patchbay.js?v=5", body)
+
+
+class PatchbayDelayTests(GuideFileMixin, TestCase):
+    CH = 2
+    OTHER_CH = 1
+    OTHER_BELL = 1
+    BELL = 4
+    NEW_BELL = 8
+    SPARE_CH = 5
+    INITIAL = 120
+    NEW = 180
+    BOTH = 250
+    INDEX = CH - 1
+    FINE_BUTTONS = 2                   # -10 and +10 under each channel
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("chime_bells")
+        ChannelMap.objects.create(src=CM.SRC, ch=self.OTHER_CH, bell=self.OTHER_BELL,
+                                  delay_ms=self.INITIAL, valid_from=LONG_AGO)
+        ChannelMap.objects.create(src=CM.SRC, ch=self.CH, bell=self.BELL,
+                                  delay_ms=self.INITIAL, valid_from=LONG_AGO)
+        PhysicalHead.ensure_seeded()
+
+    def post_delays(self, delays, follow=False, **changes):
+        data = PatchbayPageTests.form(self, **changes)
+        for ch, value in delays.items():
+            data[patchbay.DELAY_FIELD % ch] = str(value)
+        sent = []
+
+        def fake_send(line, path=None):
+            sent.append(json.loads(line.decode()))
+            return True
+
+        with mock.patch("events.serialheads.send_command", side_effect=fake_send):
+            r = self.client.post(self.url, data, follow=follow)
+        return r, sent
+
+    def latest(self, ch):
+        return ChannelMap.objects.filter(src=CM.SRC, ch=ch).order_by("-valid_from", "-id").first()
+
+    def test_page_shows_a_delay_control_for_every_channel(self):
+        r = self.client.get(self.url)
+        body = r.content.decode()
+        for ch in patchbay.CHANNELS:
+            saved = CM.current().delays[ch]
+            self.assertIn('id="pb-delayval-%d">%d ms</output>' % (ch, saved), body)
+            self.assertIn('name="delay-%d" id="pb-delay-%d" value="%d"' % (ch, ch, saved), body)
+            self.assertEqual(body.count('data-delay-ch="%d"' % ch), self.FINE_BUTTONS)
+            column = body.split('id="pb-ctl-%d"' % ch)[1].split('id="pb-delaybox-%d"' % ch)[1]
+            self.assertIn('data-delay-ch="%d"' % ch, column)      # inside the channel's own column
+        for d in patchbay.DELAY_STEPS:
+            if abs(d["step"]) == patchbay.DELAY_FINE_STEP_MS:
+                self.assertContains(r, 'aria-label="CH %d delay %s"' % (patchbay.CHANNELS[0], d["label"]))
+                self.assertContains(r, ">%s</button>" % d["short"])
+        self.assertNotContains(r, 'class="pb-delays"')
+        self.assertContains(r, 'id="sound-mute"')
+        self.assertContains(r, 'id="sound-range"')
+        self.assertEqual(r.context["pb_data"]["delayLimits"],
+                         {"min": CM.DELAY_MIN_MS, "max": CM.DELAY_MAX_MS})
+
+    def test_delay_only_change_saves_and_pushes_without_a_replug_guide(self):
+        before = ChannelMap.objects.count()
+        old_map = CM.wire_payload(CM.current().bells, CM.current().delays)["map"]
+        r, sent = self.post_delays({self.CH: self.NEW, self.OTHER_CH: self.INITIAL}, follow=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Delays changed: %d." % self.CH)
+        self.assertNotContains(r, "Saved. Nothing had changed.")
+        self.assertEqual(ChannelMap.objects.count(), before + 1)
+        row = self.latest(self.CH)
+        self.assertEqual((row.bell, row.delay_ms), (self.BELL, self.NEW))
+        first = ChannelMap.objects.filter(src=CM.SRC, ch=self.CH).order_by("valid_from").first()
+        self.assertEqual(first.delay_ms, self.INITIAL)       # older history kept
+        expected = [CM.DELAY_MIN_MS] * len(patchbay.CHANNELS)
+        expected[self.OTHER_CH - 1] = self.INITIAL
+        expected[self.INDEX] = self.NEW
+        self.assertEqual(sent, [{"cmd": C.SERIAL_CMD_BELLMAP, "map": old_map, "delay_ms": expected}])
+        self.assertContains(self.client.get(self.url),
+                            'id="pb-delayval-%d">%d ms</output>' % (self.CH, self.NEW))
+
+    def test_bell_and_delay_change_together_write_one_row(self):
+        before = ChannelMap.objects.count()
+        _r, sent = self.post_delays({self.CH: self.BOTH},
+                                    chan={self.BELL: None, self.NEW_BELL: self.CH})
+        self.assertEqual(ChannelMap.objects.count(), before + 1)
+        row = self.latest(self.CH)
+        self.assertEqual((row.bell, row.delay_ms), (self.NEW_BELL, self.BOTH))
+        self.assertEqual(sent[0]["map"][self.INDEX], self.NEW_BELL)
+        self.assertEqual(sent[0]["delay_ms"][self.INDEX], self.BOTH)
+
+    def test_empty_channel_keeps_its_delay(self):
+        _r, sent = self.post_delays({self.SPARE_CH: self.NEW})
+        row = self.latest(self.SPARE_CH)
+        self.assertIsNone(row.bell)
+        self.assertEqual(row.delay_ms, self.NEW)
+        self.assertEqual(sent[0]["delay_ms"][self.SPARE_CH - 1], self.NEW)
+        self.assertEqual(len(sent), 1)
+
+    def test_minimum_and_maximum_are_saved_and_unchanged_delays_add_no_history(self):
+        _r, sent = self.post_delays({self.CH: CM.DELAY_MAX_MS, self.OTHER_CH: CM.DELAY_MIN_MS})
+        self.assertEqual(CM.current().delays[self.CH], CM.DELAY_MAX_MS)
+        self.assertEqual(CM.current().delays[self.OTHER_CH], CM.DELAY_MIN_MS)
+        self.assertEqual(sent[0]["delay_ms"][self.INDEX], CM.DELAY_MAX_MS)
+        self.assertEqual(sent[0]["delay_ms"][self.OTHER_CH - 1], CM.DELAY_MIN_MS)
+        before = ChannelMap.objects.count()
+        _r, sent = self.post_delays({self.CH: CM.DELAY_MAX_MS, self.OTHER_CH: CM.DELAY_MIN_MS})
+        self.assertEqual(ChannelMap.objects.count(), before)
+        self.assertEqual([cmd["cmd"] for cmd in sent], [C.SERIAL_CMD_BELLMAP])
+
+    def test_invalid_delays_save_and_push_nothing(self):
+        invalid = (CM.DELAY_MIN_MS - 1, CM.DELAY_MAX_MS + 1, "abc", "1.5", "")
+        before = ChannelMap.objects.count()
+        for bad in invalid:
+            with self.subTest(bad=bad):
+                r, sent = self.post_delays({self.OTHER_CH: self.NEW, self.CH: bad},
+                                           chan={self.NEW_BELL: self.SPARE_CH})
+                self.assertEqual(r.status_code, 400)
+                self.assertEqual(sent, [])
+                self.assertEqual(ChannelMap.objects.count(), before)
+        self.assertEqual(CM.current().delays[self.OTHER_CH], self.INITIAL)
+
+    def test_stale_form_cannot_overwrite_a_saved_delay(self):
+        old_version = patchbay.current()[2]
+        self.post_delays({self.CH: self.NEW})
+        r, sent = self.post_delays({self.CH: self.BOTH}, version=old_version)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(sent, [])
+        self.assertEqual(CM.current().delays[self.CH], self.NEW)

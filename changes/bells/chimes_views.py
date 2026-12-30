@@ -352,6 +352,10 @@ def _bells_page(request, state, status=HTTP_OK):
         "delay_min": channel_mapping.DELAY_MIN_MS,
         "delay_max": channel_mapping.DELAY_MAX_MS,
         "delay_step": channel_mapping.DELAY_SLIDER_STEP,
+        "delay_fine_minus": -patchbay.DELAY_FINE_STEP_MS,
+        "delay_fine_plus": patchbay.DELAY_FINE_STEP_MS,
+        "delay_coarse_minus": -patchbay.DELAY_COARSE_STEP_MS,
+        "delay_coarse_plus": patchbay.DELAY_COARSE_STEP_MS,
         "version": state.version,
         "version_field": channel_mapping.VERSION_FIELD,
         "shared": state.shared,
@@ -402,9 +406,13 @@ def _patchbay_save(request):
         messages.error(request, "Nothing was saved. %s" % e)
         return _bells_page(request, channel_mapping.current(), status=HTTP_BAD_REQUEST)
     changed = result["changed"]
-    text = ("Saved." if (changed or result["heads_changed"]) else "Saved. Nothing had changed.")
+    delays_changed = result.get("delays_changed", [])
+    text = ("Saved." if (changed or delays_changed or result["heads_changed"])
+            else "Saved. Nothing had changed.")
     if changed:
         text += " Channels changed: %s." % ", ".join(str(c) for c in changed)
+    if delays_changed:
+        text += " Delays changed: %s." % ", ".join(str(c) for c in delays_changed)
     ok, why = result["pushed"]
     if not ok:
         messages.warning(request, "The map was saved here but not sent to the concentrator (%s)." % why)

@@ -3,7 +3,8 @@
  * updated in requestAnimationFrame.  The plain state functions (patch, unplug, setHead,
  * cycleLead, isDefault) are also run under node by js_tests/bell_patchbay.test.js.
  *
- * state = { chan: {bell: channel|null}, head: {bell: head|null}, lead: {head: colour} }
+ * state = { chan: {bell: channel|null}, head: {bell: head|null}, lead: {head: colour},
+ *           delay: {channel: ms} }
  */
 (function (global) {
   "use strict";
@@ -12,9 +13,20 @@
   var TAP_SLOP_PX = 6;          // a press that moves less than this is a tap
   var SVGNS = "http://www.w3.org/2000/svg";
 
+  var NO_STEP = 0;
+
   function copy(state) {
-    return { chan: Object.assign({}, state.chan), head: Object.assign({}, state.head),
-             lead: Object.assign({}, state.lead) };
+    var s = { chan: Object.assign({}, state.chan), head: Object.assign({}, state.head),
+              lead: Object.assign({}, state.lead) };
+    if (state.delay) s.delay = Object.assign({}, state.delay);
+    return s;
+  }
+
+  /* Change one channel's delay; it stays within limits.min .. limits.max ms. */
+  function adjustDelay(state, ch, step, limits) {
+    var s = copy(state);
+    s.delay[ch] = Math.max(limits.min, Math.min(limits.max, state.delay[ch] + step));
+    return s;
   }
 
   function bellOn(state, ch) {
@@ -65,7 +77,8 @@
   }
 
   function same(a, b) {
-    return JSON.stringify([a.chan, a.head, a.lead]) === JSON.stringify([b.chan, b.head, b.lead]);
+    return JSON.stringify([a.chan, a.head, a.lead, a.delay]) ===
+           JSON.stringify([b.chan, b.head, b.lead, b.delay]);
   }
 
   /* Unplug whatever bell is on channel ch (the channel's Unplug button). */
@@ -150,7 +163,8 @@
   var api = { patch: patch, unplug: unplug, setHead: setHead, cycleLead: cycleLead,
               oneToOne: oneToOne, bellOn: bellOn, same: same, copy: copy,
               unplugChannel: unplugChannel, followLeds: followLeds,
-              followHeartbeat: followHeartbeat, guideColour: guideColour };
+              followHeartbeat: followHeartbeat, guideColour: guideColour,
+              adjustDelay: adjustDelay };
   global.BellPatchbay = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
@@ -161,7 +175,9 @@
     if (!form || !dataEl) return;
     var data = JSON.parse(dataEl.textContent);
     var LEAD_HEX = data.leadHex, ORDER = data.leadOrder;
-    var saved = { chan: {}, head: {}, lead: {} };
+    var saved = { chan: {}, head: {}, lead: {}, delay: {} };
+    var delayLimits = data.delayLimits;
+    CHANNELS.forEach(function (ch) { saved.delay[ch] = data.delays[String(ch)]; });
     BELLS.forEach(function (b) {
       var d = data.bells[String(b)];
       saved.chan[b] = d.channel || null;
@@ -263,6 +279,16 @@
         }
         var cu = $("pb-cunplug-" + ch);
         if (cu) cu.disabled = !b;
+        var delay = state.delay[ch];
+        $("pb-delay-" + ch).value = String(delay);
+        $("pb-delayval-" + ch).textContent = delay + " ms";
+        $("pb-delaybox-" + ch).classList.toggle("changed", delay !== saved.delay[ch]);
+        Array.prototype.forEach.call($("pb-delaybox-" + ch).querySelectorAll("[data-delay-step]"),
+          function (btn) {
+            var step = Number(btn.getAttribute("data-delay-step"));
+            btn.disabled = (step < NO_STEP && delay <= delayLimits.min) ||
+                           (step > NO_STEP && delay >= delayLimits.max);
+          });
       });
       BELLS.forEach(function (b) {
         var stub = $("pb-stub-" + b);
@@ -405,8 +431,20 @@
     form.addEventListener("pointerup", onUp);
     form.addEventListener("pointercancel", function () { drag = null; clearLive(); markTarget(null); });
 
+    $("pb-rack").addEventListener("click", function (ev) {
+      var delayBtn = ev.target.closest("[data-delay-step]");
+      if (!delayBtn) return;
+      var step = Number(delayBtn.getAttribute("data-delay-step"));
+      if (delayBtn.disabled || data.delaySteps.indexOf(step) < 0) return;
+      var dch = Number(delayBtn.getAttribute("data-delay-ch"));
+      state = adjustDelay(state, dch, step, delayLimits);
+      render();
+      say("CH " + dch + " delay " + state.delay[dch] + " ms. Press Save & Push to Pico.");
+    });
+
     /* tap a socket while a bell is selected */
     $("pb-rack").addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-delay-step], .pb-delay")) return;   /* delay buttons have their own handler */
       var acc = ev.target.closest("[data-accept]");
       if (acc) { accept(Number(acc.getAttribute("data-accept"))); return; }
       var ring = ev.target.closest("[data-ring]");

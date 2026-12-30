@@ -198,3 +198,45 @@ test("guiding mimic colour: saved screen colour as it is, echoed LED value mappe
   assert.equal(PB.guideColour({ rgb: [1, 2, 3] }, display, brighten), "bright:1,2,3");
   assert.equal(PB.guideColour({ rgb: null }, display, brighten), "#f1c40f");
 });
+
+
+function delayBase() {
+  const s = base();
+  s.delay = { 1: 0, 2: 120, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 1990 };
+  return s;
+}
+const DELAY_LIMITS = { min: 0, max: 2000 };
+const FINE_MS = 10;
+const COARSE_MS = 50;
+
+test("delay buttons change only their channel, by 10 or 50 ms", () => {
+  const PB = load();
+  const b = delayBase();
+  assert.equal(PB.adjustDelay(b, 2, FINE_MS, DELAY_LIMITS).delay[2], 130);
+  assert.equal(PB.adjustDelay(b, 2, COARSE_MS, DELAY_LIMITS).delay[2], 170);
+  assert.equal(PB.adjustDelay(b, 2, -FINE_MS, DELAY_LIMITS).delay[2], 110);
+  assert.equal(PB.adjustDelay(b, 2, -COARSE_MS, DELAY_LIMITS).delay[2], 70);
+  const s = PB.adjustDelay(b, 1, FINE_MS, DELAY_LIMITS);
+  assert.equal(s.delay[1], FINE_MS);
+  assert.equal(s.delay[2], 120);
+  assert.equal(b.delay[1], 0);
+});
+
+test("delay buttons stop at the minimum and maximum", () => {
+  const PB = load();
+  assert.equal(PB.adjustDelay(delayBase(), 1, -FINE_MS, DELAY_LIMITS).delay[1], DELAY_LIMITS.min);
+  assert.equal(PB.adjustDelay(delayBase(), 1, -COARSE_MS, DELAY_LIMITS).delay[1], DELAY_LIMITS.min);
+  assert.equal(PB.adjustDelay(delayBase(), 8, COARSE_MS, DELAY_LIMITS).delay[8], DELAY_LIMITS.max);
+  const LOWER = { min: 0, max: 125 };
+  assert.equal(PB.adjustDelay(delayBase(), 2, FINE_MS, LOWER).delay[2], LOWER.max);
+});
+
+test("a delay-only change is unsaved and survives patching; reverting it is clean", () => {
+  const PB = load();
+  const b = delayBase();
+  const s = PB.adjustDelay(b, 2, FINE_MS, DELAY_LIMITS);
+  assert.equal(PB.same(s, b), false);
+  sameJson(PB.patch(s, 8, 5).delay, s.delay);
+  sameJson(PB.oneToOne(s).delay, s.delay);
+  assert.equal(PB.same(PB.adjustDelay(s, 2, -FINE_MS, DELAY_LIMITS), b), true);
+});
