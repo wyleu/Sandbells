@@ -29,6 +29,7 @@ from django.core.management.base import BaseCommand
 from events import constants as C
 from events import serialheads, serialingest
 from events.headlog import PtLogger
+from events.ptsample import QuarterLogger
 from events.management.commands.ingest_events import (
     install_signal_handlers, restore_signal_handlers, setup_logging)
 
@@ -64,10 +65,15 @@ class Command(BaseCommand):
         stop = threading.Event()
         previous = install_signal_handlers(stop)
         pt_log = PtLogger()
+        pt_quarter = QuarterLogger()
+
+        def on_heartbeat(doc, now_ms):
+            pt_log.heartbeat(doc, now_ms)
+            pt_quarter.heartbeat(doc, now_ms)   # never raises
         status = serialingest.SerialStatus(serialingest.serial_status_path(),
                                            leds_path=serialingest.serial_leds_path(),
                                            heads_path=serialheads.heads_path(),
-                                           on_heartbeat=pt_log.heartbeat)
+                                           on_heartbeat=on_heartbeat)
         status.serial["looking_for"] = device or list(match)
         inbox = None
         try:

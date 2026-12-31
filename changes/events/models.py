@@ -140,6 +140,49 @@ class HeadLevel(models.Model):
         return "%s ch %d %.3f V" % (self.at, self.ch, self.pt_v)
 
 
+class PtSample(models.Model):
+    """One quarter-hourly reading of channel 1's background phototransistor
+    level (the Orange/White wire on GP27), stored by ingest_serial from the
+    serial heartbeat, with the head and bell declared in channel 1 at that
+    moment (the Bells page patchbay).  Drawn as a 24-hour graph on the
+    sandheads page (events/ptsample.py).  Every head has the
+    Orange/White wire."""
+    at = models.DateTimeField(default=timezone.now, db_index=True, help_text="UTC")
+    channel = models.PositiveSmallIntegerField(default=C.PT_SAMPLE_CHANNEL, help_text="1-based channel")
+    pt_v = models.FloatField(help_text="PT level, volts (mean of a short burst)")
+    pt_span = models.FloatField(null=True, blank=True, help_text="max - min over the burst, volts")
+    head = models.ForeignKey("PhysicalHead", null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name="pt_samples",
+                             help_text="head declared in the channel then; empty: none declared")
+    bell = models.PositiveSmallIntegerField(null=True, blank=True,
+                                            help_text="bell patched to the channel then; empty: none")
+    uid = models.CharField(max_length=C.PT_LOG_UID_MAX_LEN, blank=True, default="",
+                           help_text="the Pico's UID")
+    location = models.CharField(max_length=C.PT_LOCATION_MAX_LEN, choices=C.PT_LOCATIONS,
+                                default=C.PT_LOCATION_DEFAULT,
+                                help_text="where the rig was (RigLocation) when recorded")
+
+    class Meta:
+        ordering = ["at"]
+
+    def __str__(self):
+        return "%s ch %d %.3f V %s" % (self.at, self.channel, self.pt_v, self.location)
+
+
+class RigLocation(models.Model):
+    """Where the rig is, as set on the sandheads light panel: one row per
+    change, kept as history (valid_from).  The newest row is the current
+    location; with no rows it is PT_LOCATION_DEFAULT."""
+    location = models.CharField(max_length=C.PT_LOCATION_MAX_LEN, choices=C.PT_LOCATIONS)
+    valid_from = models.DateTimeField(default=timezone.now, db_index=True, help_text="UTC")
+
+    class Meta:
+        ordering = ["valid_from", "id"]
+
+    def __str__(self):
+        return "%s from %s" % (self.location, self.valid_from)
+
+
 # ---- the 10 physical heads and their Cat5 leads (Bells page patchbay) ----
 PHYSICAL_HEAD_MIN = 1
 PHYSICAL_HEAD_MAX = 10          # heads in the tower kit (8 bells, up to 10 heads)

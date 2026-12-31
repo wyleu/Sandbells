@@ -21,6 +21,7 @@
       <span id="align-link" class="pill pill-wait">connecting…</span>
       <span id="align-tower" class="pill pill-wait"></span>
       <span id="align-benchpill" class="pill"></span>
+      {% include "bells/pt_day_button.html" %}
       <span class="right">{% include "events/mini_clock.html" %}</span>
     </div>
   </header>
@@ -45,6 +46,9 @@
     <p id="align-wait">No sandswing concentrator in the farm registry, so there is nothing to align.</p>
     {% endif %}
   </main>
+
+  {% include "bells/pt_day.html" %}
+  <script>{% include "bells/pt_day.js" %}</script>
 
   {% if cfg %}
   {{ cfg|json_script:"align-cfg" }}

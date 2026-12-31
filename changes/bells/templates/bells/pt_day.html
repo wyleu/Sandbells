@@ -1,0 +1,64 @@
+{% if pt_graph %}
+{% comment %}pt_day.html -- the channel 1 light log on the sandheads page: a panel over
+the head panel with the 24-hour graph (server-drawn SVG), the rig location
+(Desk / Tower) and which location's readings are shown.{% endcomment %}
+
+<section id="pt-day" hidden aria-label="channel {{ pt_graph.channel }} light through the day">
+  <div class="pt-day-bar">
+    <h2>Channel {{ pt_graph.channel }} light through the day: {{ pt_graph.location_label }}</h2>
+    <span class="pt-day-note">Lower = more light. One reading every {{ pt_graph.every_min }} minutes, last {{ pt_graph.n_days }} days.</span>
+    {% if pt_graph.latest %}<span class="pt-day-latest">Latest {{ pt_graph.latest.when }}: {{ pt_graph.latest.pt_v|floatformat:2 }} V ({{ pt_graph.latest.who }})</span>{% endif %}
+    <button type="button" id="pt-day-close">Back to heads</button>
+  </div>
+  <div class="pt-day-loc">
+    <form method="post" action="{% url 'farm_heads_pt_location' %}" class="pt-day-set">
+      {% csrf_token %}
+      <span class="pt-day-now">The rig is at: <strong>{{ pt_graph.current_label }}</strong>{% if not pt_graph.location_set %} <span class="pt-day-unset">(not set yet)</span>{% endif %}</span>
+      <span class="pt-day-ask">Rig moved? Press where it is now:</span>
+      {% for c in pt_graph.choices %}
+      <button type="submit" name="location" value="{{ c.key }}" class="pt-loc-btn{% if c.current %} on{% endif %}"{% if c.current and pt_graph.location_set %} aria-pressed="true"{% endif %}>{{ c.label }}</button>
+      {% endfor %}
+    </form>
+    <div class="pt-day-show">
+      <span class="pt-day-ask">Show readings from:</span>
+      {% for c in pt_graph.choices %}
+      <a class="pt-show-btn{% if c.shown %} on{% endif %}" href="?light=1&amp;show={{ c.key }}"{% if c.shown %} aria-current="true"{% endif %}>{{ c.label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="pt-day-body">
+    <svg id="pt-day-svg" viewBox="0 0 {{ pt_graph.w }} {{ pt_graph.h }}" preserveAspectRatio="xMidYMid meet" role="img"
+         aria-label="PT volts through the day at the {{ pt_graph.location_label }}, one line per day">
+      {% for g in pt_graph.ylines %}
+      <line class="grid" x1="{{ pt_graph.x0 }}" x2="{{ pt_graph.x1 }}" y1="{{ g.y }}" y2="{{ g.y }}"></line>
+      <text class="ylab" x="{{ pt_graph.x0 }}" y="{{ g.y }}" font-size="{{ pt_graph.label_font }}">{{ g.label }} V</text>
+      {% endfor %}
+      {% for g in pt_graph.xlines %}
+      <line class="grid" y1="{{ pt_graph.y0 }}" y2="{{ pt_graph.y1 }}" x1="{{ g.x }}" x2="{{ g.x }}"></line>
+      <text class="xlab" x="{{ g.x }}" y="{{ pt_graph.h }}" font-size="{{ pt_graph.label_font }}">{{ g.label }}</text>
+      {% endfor %}
+      {% for d in pt_graph.days %}
+        {% for seg in d.segments %}
+      <polyline class="day{% if d.today %} today{% endif %}" points="{{ seg }}" stroke="{{ d.colour }}" stroke-width="{{ d.width }}"></polyline>
+        {% endfor %}
+        {% for p in d.points %}
+      <circle class="pt{% if d.today %} today{% endif %}" cx="{{ p.x }}" cy="{{ p.y }}" r="{{ pt_graph.point_r }}" fill="{{ d.colour }}"><title>{{ p.title }}</title></circle>
+        {% endfor %}
+      {% endfor %}
+      {% if not pt_graph.count %}
+      <text class="empty" x="{{ pt_graph.w }}" y="{{ pt_graph.h }}">No {{ pt_graph.location_label }} readings yet. One is saved every {{ pt_graph.every_min }} minutes while Sandbells is running and channel {{ pt_graph.channel }} sends a PT level.</text>
+      {% endif %}
+    </svg>
+    <div class="pt-day-legend">
+      <div class="pt-day-legend-title">{{ pt_graph.location_label }} readings</div>
+      {% for d in pt_graph.legend %}
+      <div class="pt-day-key{% if d.today %} today{% endif %}"><span class="swatch" style="background: {{ d.colour }}"></span>
+        <span class="when">{% if d.today %}Today, {% endif %}{{ d.label }}</span>
+        <span class="who">{{ d.who }}</span></div>
+      {% empty %}
+      <div class="pt-day-key">No readings yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}

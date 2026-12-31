@@ -98,6 +98,8 @@ urlpatterns = [
     path("farm/heads/<int:index>/", views.farm_heads, name="farm_heads_index"),
     path("farm/heads/serial/", views.farm_heads_serial, name="farm_heads_serial"),
     path("farm/heads/serial/cmd/", views.farm_heads_serial_cmd, name="farm_heads_serial_cmd"),
+    path("farm/heads/pt-location/", views.farm_heads_pt_location, name="farm_heads_pt_location"),
+    path("farm/heads/pt-day.json", views.farm_heads_pt_day, name="farm_heads_pt_day"),
     path("farm/heads/pt-log.csv", views.farm_heads_pt_log, name="farm_heads_pt_log"),
     # the page's first name: still works, goes to /farm/heads/
     path("farm/align/", views.farm_align, name="farm_align"),

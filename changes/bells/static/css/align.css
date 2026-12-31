@@ -324,3 +324,78 @@ button.savebtn.idle, button.savebtn:disabled { color: #b9a97f; background: #2c25
 .capresult.saved { color: #9be39b; }
 .capresult.refused { color: #ffd978; font-weight: 600; }
 .capresult a.caplink { font-size: 1.15rem; margin-left: 0.8rem; }
+
+/* channel 1 light through the day: a big button in the top line, and a panel
+   that covers the head panel (the page stays one screen, no scrolling) */
+button#pt-day-open, button#pt-day-close {
+  font: inherit;
+  font-size: 1.15rem;
+  font-weight: 600;
+  min-height: 2.8rem;
+  padding: 0.3rem 1rem;
+  border-radius: 12px;
+  cursor: pointer;
+  color: #f1e3c2;
+  background: #2c2519;
+  border: 2px solid #8a7330;
+}
+button#pt-day-close { color: #2a1d05; background: #ffc94d; border-color: #a8811f; font-size: 1.3rem; }
+#pt-day[hidden] { display: none; }
+#pt-day {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  top: var(--pt-day-top, 0px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: #1a1610;
+  padding: 0.4rem 0.8rem 0.5rem;
+  box-sizing: border-box;
+}
+.pt-day-bar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; margin-bottom: 0.3rem; }
+.pt-day-bar h2 { margin: 0; font-size: 1.35rem; color: #f6e9c8; }
+.pt-day-note { color: #ffd978; font-size: 1rem; }
+.pt-day-latest { color: #d9c9a0; font-size: 1rem; }
+.pt-day-bar button { margin-left: auto; }
+/* rig location: where the rig is now (two big buttons that set it), and which
+   location's readings the graph shows (two big links) */
+.pt-day-loc { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1.2rem; margin-bottom: 0.35rem; }
+.pt-day-set, .pt-day-show { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin: 0; }
+.pt-day-now { font-size: 1.2rem; color: #f6e9c8; }
+.pt-day-now strong { color: #ffd978; font-size: 1.35rem; }
+.pt-day-unset { color: #b9a97f; font-size: 1rem; }
+.pt-day-ask { color: #d9c9a0; font-size: 1rem; }
+button.pt-loc-btn, a.pt-show-btn {
+  font: inherit; font-size: 1.2rem; font-weight: 600;
+  min-height: 2.8rem; min-width: 6.5rem; padding: 0.25rem 1rem;
+  border-radius: 12px; cursor: pointer; text-align: center; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  color: #f1e3c2; background: #2c2519; border: 2px solid #6b5a35;
+}
+button.pt-loc-btn.on { color: #10260f; background: #8fe39a; border-color: #2f6b3d; }
+a.pt-show-btn.on { color: #2a1d05; background: #ffc94d; border-color: #a8811f; }
+.pt-day-legend-title { flex: 0 0 100%; font-size: 1.05rem; font-weight: 600; color: #ffd978; margin-bottom: 0.1rem; }
+@media (max-height: 760px) {
+  button.pt-loc-btn, a.pt-show-btn { min-height: 2.4rem; font-size: 1.05rem; }
+  .pt-day-now { font-size: 1.05rem; }
+  .pt-day-now strong { font-size: 1.15rem; }
+}
+.pt-day-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 0.6rem; }
+#pt-day-svg { flex: 1 1 auto; min-width: 0; height: 100%; background: #17130c; border: 1px solid #3b3223; border-radius: 8px; }
+#pt-day-svg .grid { stroke: #3b3223; stroke-width: 1; }
+#pt-day-svg text { fill: #d9c9a0; font-family: system-ui, sans-serif; }
+#pt-day-svg .ylab { text-anchor: end; dx: -8px; dy: 7px; }
+#pt-day-svg .xlab { text-anchor: middle; dy: -12px; }
+#pt-day-svg .day { fill: none; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
+#pt-day-svg .day.today { opacity: 1; }
+#pt-day-svg .empty { text-anchor: middle; fill: #ffd978; font-size: 26px; transform: translate(-50%, -55%); }
+.pt-day-legend { flex: 0 0 22rem; overflow: hidden; font-size: 0.95rem; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 0.3rem 0.5rem; }
+.pt-day-legend .pt-day-key { flex: 0 0 calc(50% - 0.5rem); }
+.pt-day-key { display: grid; grid-template-columns: 1.6rem 1fr; column-gap: 0.4rem; line-height: 1.2; }
+.pt-day-key .swatch { grid-row: span 2; height: 0.45rem; border-radius: 4px; align-self: center; }
+.pt-day-key .who { color: #b9a97f; font-size: 0.85rem; }
+.pt-day-key.today .when { color: #ffd978; font-weight: 600; }
+@media (max-height: 760px) {
+  .pt-day-legend { flex-basis: 17rem; font-size: 0.8rem; }
+  .pt-day-bar h2 { font-size: 1.15rem; }
+}

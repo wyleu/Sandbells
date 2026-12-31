@@ -579,3 +579,33 @@ PT_LOG_UID_MAX_LEN = 32         # the Pico's UID (16 hex) with room
 PT_LOG_TOWER_MAX_LEN = 16       # "inactive", "active", "ringing_down"
 PT_LOG_DAYS_DEFAULT = 7
 PT_LOG_DAYS_MAX = 366
+
+# ---- channel 1 PT light log (PtSample): one row per quarter hour, graphed on sandheads ----
+# ingest_serial stores the first heartbeat with a channel-1 "pt" at or after each
+# :00 / :15 / :30 / :45 (UK clock; the offset is whole hours, so UTC quarters match).
+PT_SAMPLE_CHANNEL = 1                  # the one channel whose Orange/White PT wire reaches GP27
+PT_SAMPLE_EVERY_MIN = 15               # minutes between quarter-hour marks
+PT_SAMPLE_GRAPH_DAYS = 14              # days drawn on the 24-hour graph, today included
+PT_SAMPLE_LINE_GAP_S = 3 * PT_SAMPLE_EVERY_MIN * 60   # a longer gap between samples breaks the line
+PT_SAMPLE_GRAPH_V_MAX = 3.3            # volts: the ADC full scale (at least; higher readings raise it)
+PT_SAMPLE_GRAPH_V_STEP = 0.5           # volts between horizontal grid lines
+PT_SAMPLE_GRAPH_HOUR_STEP = 3          # hours between vertical grid lines
+PT_SAMPLE_SVG_W = 1000                 # graph drawing units
+PT_SAMPLE_SVG_H = 500
+PT_SAMPLE_SVG_LEFT = 64                # room for the volt labels
+PT_SAMPLE_SVG_RIGHT = 64                # room for the 24:00 label
+PT_SAMPLE_SVG_TOP = 16
+PT_SAMPLE_SVG_BOTTOM = 44              # room for the hour labels
+PT_SAMPLE_HOURS_PER_DAY = 24
+PT_SAMPLE_MINUTES_PER_HOUR = 60
+# where the rig is: the same Pico moves between the desk and the tower, so the
+# location is set by hand on the sandheads light panel (RigLocation history),
+# never guessed from the Pico's UID.  Each PtSample keeps the location in force.
+PT_LOCATION_DESK = "desk"
+PT_LOCATION_TOWER = "tower"
+PT_LOCATIONS = ((PT_LOCATION_DESK, "Desk"), (PT_LOCATION_TOWER, "Tower"))
+PT_LOCATION_KEYS = tuple(k for k, _ in PT_LOCATIONS)
+PT_LOCATION_LABELS = dict(PT_LOCATIONS)
+PT_LOCATION_MAX_LEN = 16
+# never set yet: readings are marked Desk (the bench at home, where the rig is set up)
+PT_LOCATION_DEFAULT = PT_LOCATION_DESK

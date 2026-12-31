@@ -632,7 +632,13 @@ def farm_heads(request, index=None):
             "logUrl": reverse("farm_heads_pt_log")}, {
             "channelUrl": reverse("heads:channel"), "captureUrl": reverse("heads:capture"),
             "recordsUrl": reverse("heads:list")})
+    from events import ptsample
+    try:
+        pt_graph = ptsample.graph(location=request.GET.get("show"))
+    except Exception:
+        pt_graph = None
     return render(request, "bells/align.html", {
+        "pt_graph": pt_graph,
         "inst": inst,
         "index": i,
         "cfg": cfg,
@@ -689,6 +695,30 @@ def farm_heads_serial_cmd(request):
         return JsonResponse({"ok": False, "error": "ingest_serial is not listening (%s)" % e},
                             status=503)
     return JsonResponse({"ok": True})
+
+
+def farm_heads_pt_day(request):
+    """The channel 1 PT light log (PtSample) as JSON: the last
+    PT_SAMPLE_GRAPH_DAYS days, UK local times included.  ?location=desk or
+    tower (default: where the rig is now)."""
+    from events import ptsample
+    want = request.GET.get("location")
+    if want is not None and ptsample.clean_location(want) is None:
+        return JsonResponse({"error": "location must be desk or tower"}, status=400)
+    return JsonResponse(ptsample.samples_json(location=want))
+
+
+@require_POST
+def farm_heads_pt_location(request):
+    """The sandheads light panel's Desk / Tower buttons: record where the rig
+    is now (history kept), then show that location's readings."""
+    from events import ptsample
+    want = ptsample.clean_location(request.POST.get("location"))
+    if want is None:
+        return HttpResponse("location must be desk or tower", status=400,
+                            content_type="text/plain")
+    ptsample.set_location(want)
+    return redirect(reverse("farm_heads") + "?light=1&show=" + want)
 
 
 def farm_heads_pt_log(request):
