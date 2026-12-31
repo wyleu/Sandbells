@@ -191,7 +191,7 @@ test("the PT level: volts with its spread and a label on the wired head, 'not wi
   const card2 = r.cards()[0];
   assert.equal(card2.attrs["data-ch"], "2");
   assert.equal(r.text(card2, "val")[4].textContent, "not wired");
-  assert.equal(r.text(card2, "sub")[4].textContent, "only head 1 has it");
+  assert.equal(r.text(card2, "sub")[4].textContent, "PT level (Orange/White)");
   assert.doesNotMatch(r.text(card2, "val")[4].className, /stale/);    // the PT level is read live, busy or not
   assert.match(r.text(card2, "val")[0].className, /stale/);           // only the laser current is an old reading
 });
@@ -917,7 +917,7 @@ test("the key names each line, and says plainly when a head has no PT wire or no
   const card = r.cards()[0];
   frame(r);
   assert.deepEqual(r.text(card, "key").map((e) => e.textContent),
-    ["Threshold wanted", "Threshold read back", "PT level (Orange/White, head 1 only)", "Laser current (when measured)",
+    ["Threshold wanted", "Threshold read back", "PT level (Orange/White)", "Laser current (when measured)",
      "\u25B2 MIDI note ON", "\u25BD MIDI note OFF",
      "MIDI marks: this Pico has no marks yet (needs the newer sandswing)"]);
   r.tabs()[1].click();                                      // head 2: old head, no threshold, no PT
@@ -926,7 +926,7 @@ test("the key names each line, and says plainly when a head has no PT wire or no
   const card2 = r.cards()[0];
   const keys = r.text(card2, "key").map((e) => e.textContent);
   assert.equal(keys[0], "Threshold: none on this head");
-  assert.equal(keys[2], "PT level: not on this head (only head 1 has the wire)");
+  assert.equal(keys[2], "PT level (Orange/White)");
 });
 
 test("changing head starts a fresh, running graph", () => {
@@ -1475,9 +1475,9 @@ test("save: the card asks which head is in channel 1 and says so while it waits"
   assert.equal(capText(card, "capwhy").textContent, "Not available yet.");
 });
 
-test("save: one head recorded: 'Head 7 (from records)', a big button naming it, enabled once a reading is in", () => {
+test("save: one head recorded: 'Head records: Head 7', a big button naming it, enabled once a reading is in", () => {
   const { r, card } = capRig([H7]);
-  assert.equal(capText(card, "capwho").textContent, "Head 7 (from records)");
+  assert.equal(capText(card, "capwho").textContent, "Head records: Head 7");
   assert.equal(saveBtn(card).textContent, "Save readings and graph to head 7");
   assert.equal(saveBtn(card).disabled, true);
   assert.match(capText(card, "capwhy").textContent, /waiting for the first reading/);
@@ -1535,7 +1535,7 @@ test("save: the records are asked again from time to time, and a changed answer 
   r.timers.filter((t) => t.kind === "i" && t.ms === 15000).forEach((t) => t.fn());
   assert.equal(lookups(r).length, 2);
   lookups(r)[1].reply(200, lookupReply([{ label: "9", url: "/heads/head/9/" }]));
-  assert.equal(capText(card, "capwho").textContent, "Head 9 (from records)");
+  assert.equal(capText(card, "capwho").textContent, "Head records: Head 9");
 });
 
 test("save: one push sends what the card shows, with the PT lit = lowest and dark = highest in the window, and a picture", () => {
@@ -1735,4 +1735,19 @@ test("threshold: the 10 % buttons send thr10, and a thr10 ack reads as a thresho
   const c2 = r.cards()[0];
   assert.match(c2.className, /lasertest/);             // laser test head: no PT side
   assert.equal(r.buttons(c2, "\u221210 %")[0].disabled, true);
+});
+
+test("tabs and card title name the mapped head and bell", () => {
+  const r = rig({ mapping: { "1": { head: 3, bell: 1 }, "2": { head: null, bell: 4 },
+                             "3": { head: null, bell: null } } });
+  r.sockets[0].open();
+  r.sockets[0].recv(r.msg("align_info", { kinds: r.kinds, tower: "inactive" }));
+  const want = ["Ch 1 · Head 3 · Bell 1", "Ch 2 · no head · Bell 4", "Ch 3 · no head"];
+  want.forEach((label, i) => {
+    assert.equal(r.text(r.tabs()[i], "num")[0].textContent, label);
+    r.tabs()[i].click();
+    const h = r.cards()[0].find((e) => e.tag === "h2")[0];
+    assert.equal(h.children[0].textContent, label);
+  });
+  assert.equal(r.text(r.tabs()[0], "kw")[0].textContent, "new");
 });

@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <title>sandheads{% if inst %} · {{ inst.name }}{% endif %}</title>
-  <link rel="stylesheet" href="{% static 'css/align.css' %}?v={{ git_hash }}">
+  <link rel="stylesheet" href="{% static 'css/align.css' %}?v={{ git_hash }}-mapping-1">
   {% include "events/menu_style.html" %}{# the shared top line, which also carries bells/machine_photo_style.html #}
 </head>
 <body>
@@ -28,7 +28,7 @@
 
   <p id="align-note">Live adjustments only (the −, +, ±10 % and laser on / off buttons): they are <strong>not saved</strong> to settings.json,
     and a reboot returns the head to its saved values.
-    The graph shows the comparator, the threshold, the PT level (head 1 only) and the laser current as time goes by; <strong>Stop</strong> freezes it so you can look, <strong>Run</strong> carries on.
+    The graph shows the comparator, the threshold, the PT level (Orange/White) and the laser current as time goes by; <strong>Stop</strong> freezes it so you can look, <strong>Run</strong> carries on.
     Under a rotating reflector the tower always reads live: the blue <strong>Ignore tower (bench)</strong> button lets the adjust buttons work anyway (bench only; the gold <strong>BENCH</strong> label shows while the concentrator is doing it, and it ends when you press <strong>Listen to tower</strong> or leave this page).
     {% if cfg %}<a id="align-ptlog" href="{{ cfg.serial.logUrl }}?days=7">PT level log (CSV, last 7 days)</a>{% endif %}
     <a id="align-records" href="{% url 'heads:list' %}">Head records (acceptance readings, backup)</a></p>
@@ -53,7 +53,7 @@
   {% if cfg %}
   {{ cfg|json_script:"align-cfg" }}
   <script src="{% static 'js/reconnect_delay.js' %}?v={{ git_hash }}"></script>
-  <script src="{% static 'js/align.js' %}?v={{ git_hash }}"></script>
+  <script src="{% static 'js/align.js' %}?v={{ git_hash }}-mapping-1"></script>
   <script>
     Align.start(JSON.parse(document.getElementById("align-cfg").textContent));
   </script>

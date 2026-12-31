@@ -217,6 +217,17 @@
 
   function isActive(ch) { return inList(kindOf(ch), ACTIVE); }
 
+  /* ChannelMap channel -> bell, PhysicalHead on that bell (events.ptsample.declared) */
+  function mapLabel(ch) {
+    var m = (CFG.mapping || {})[String(ch)] || {};
+    var text = "Ch " + ch;
+    if (m.head !== null && m.head !== undefined) {
+      return text + " · Head " + m.head + (m.bell !== null && m.bell !== undefined ? " · Bell " + m.bell : "");
+    }
+    text += " · no head";
+    if (m.bell !== null && m.bell !== undefined) text += " · Bell " + m.bell;
+    return text;
+  }
   function kindWord(kind) {
     if (kind === "head_new") return "new head";
     if (kind === "head_old") return "old head";
@@ -285,7 +296,7 @@
     var root = el("section", "card off");
     root.setAttribute("data-ch", String(ch));
     var h = el("h2");
-    h.appendChild(el("span", "", "Head " + ch));
+    h.appendChild(el("span", "", mapLabel(ch)));
     card.kindEl = el("span", "kind", "");
     h.appendChild(card.kindEl);
     card.stateEl = el("span", "state", "");
@@ -324,7 +335,7 @@
     var key = el("div", "graphkey ptside");
     card.keyThr = el("span", "key key-thr", "Threshold wanted");
     card.keyRb = el("span", "key key-rb", "Threshold read back");
-    card.keyPt = el("span", "key key-pt", "PT level (Orange/White, head 1 only)");
+    card.keyPt = el("span", "key key-pt", "PT level (Orange/White)");
     card.keyMa = el("span", "key key-ma", "Laser current (when measured)");
     card.keyOn = el("span", "key key-mk-on", MARK_ON_KEY);
     card.keyOff = el("span", "key key-mk-off", MARK_OFF_KEY);
@@ -407,9 +418,9 @@
         b.setAttribute("data-ch", String(ch));
         b.setAttribute("role", "tab");
         b.setAttribute("aria-selected", ch === S.sel ? "true" : "false");
-        b.title = "Head " + ch + ": " + kindWord(kindOf(ch)) + (act ? "" : " (not active)");
+        b.title = mapLabel(ch) + ": " + kindWord(kindOf(ch)) + (act ? "" : " (not active)");
         b.appendChild(el("span", "dot", ""));
-        b.appendChild(el("span", "num", String(ch)));
+        b.appendChild(el("span", "num", mapLabel(ch)));
         b.appendChild(el("span", "kw", kindShort(kindOf(ch))));
         if (act && S.off[ch]) {
           b.className += " laseroff";
@@ -866,7 +877,7 @@
       card.pt.sub.textContent = "";
     } else if (b.pt === null) {
       card.pt.val.textContent = "not wired";
-      card.pt.sub.textContent = S.ptCh ? "only head " + S.ptCh + " has it" : "";
+      card.pt.sub.textContent = "PT level (Orange/White)";
     } else {
       card.pt.val.textContent = b.pt.toFixed(2) + " V";
       card.pt.sub.textContent = (b.pt_span === null || b.pt_span === undefined ? "" :
@@ -1160,7 +1171,7 @@
     if (!cap) return;
     var ch = card.ch, why = "", who = "", n = cap.heads.length;
     if (cap.state === "one") {
-      who = "Head " + cap.heads[0].label + " (from records)";
+      who = "Head records: Head " + cap.heads[0].label;
       capSetLink(cap, cap.heads[0].url, "Open head " + cap.heads[0].label + "'s records");
     } else if (cap.state === "none") {
       who = "No head recorded in channel " + ch;
@@ -1495,8 +1506,7 @@
     card.keyRb.textContent = hasThr ? "Threshold read back" : "";
     var pt = isNum(b.pt);
     card.keyPt.className = pt ? "key key-pt" : "key key-pt off";
-    card.keyPt.textContent = pt ? "PT level (Orange/White, head 1 only)" :
-      "PT level: not on this head (only head 1 has the wire)";
+    card.keyPt.textContent = "PT level (Orange/White)";
     var mk = Array.isArray(b.mk) || b.via === VIA_MIDI;     // marks come in /ws frames, and as USB MIDI marks
     card.keyOn.className = mk ? "key key-mk-on" : "key key-mk-on off";
     card.keyOff.className = mk ? "key key-mk-off" : "key key-mk-off off";

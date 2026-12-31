@@ -150,7 +150,8 @@ button.headtab {
   align-items: center;
   gap: 0.4rem;
   font: inherit;
-  padding: 0.2rem 0.8rem 0.2rem 0.65rem;
+  padding: 0.2rem 0.6rem 0.2rem 0.55rem;
+  white-space: nowrap;
   color: #f1e3c2;
   background: #2c2519;
   border: 1px solid #6b5a35;
@@ -164,7 +165,7 @@ button.headtab .dot {
   border-radius: 50%; border: 2px solid #8a7a52; background: transparent;
 }
 button.headtab.act .dot { background: #6fdc7f; border-color: #6fdc7f; box-shadow: 0 0 5px rgba(111, 220, 127, 0.55); }
-button.headtab .num { font-size: 1.15rem; font-weight: 600; }
+button.headtab .num { font-size: 1rem; font-weight: 600; }
 button.headtab .kw { font-size: 0.8rem; opacity: 0.7; }
 button.headtab.inact { border-style: dashed; color: #b9a97f; }
 button.headtab.sel { border-style: solid; border-color: #fc3; background: #40341a; color: #fff3cf; box-shadow: 0 0 0 1px #fc3 inset; }

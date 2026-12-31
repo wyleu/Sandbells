@@ -147,8 +147,8 @@ class AlignPageTests(TestCase):
 
     def test_scripts_are_cache_busted_like_the_farm_page(self, _):
         body = self.client.get(reverse("farm_heads")).content.decode()
-        self.assertRegex(body, r'css/align\.css\?v=[0-9a-z]+"')
-        self.assertRegex(body, r'js/align\.js\?v=[0-9a-z]+"')
+        self.assertRegex(body, r'css/align\.css\?v=[0-9a-z]+-mapping-1"')
+        self.assertRegex(body, r'js/align\.js\?v=[0-9a-z]+-mapping-1"')
 
     def test_not_a_live_page_and_no_template_comment_leaks(self, _):
         body = self.client.get(reverse("farm_heads")).content.decode()
@@ -221,3 +221,25 @@ class AlignJsTests(SimpleTestCase):
         p = subprocess.run([NODE, "--test"] + sorted(map(str, (HERE / "js_tests").glob("*.test.js"))), capture_output=True,
                            text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+@mock.patch("bells.views.load_farm_instances", return_value=FARM)
+class AlignMappingTests(TestCase):
+    def test_page_carries_the_mapping_identity(self, _):
+        from django.utils import timezone
+        from events.models import ChannelMap, PhysicalHead
+        PhysicalHead.ensure_seeded()
+        ChannelMap.objects.all().delete()
+        PhysicalHead.objects.filter(head_number=3).update(bell=1)
+        ChannelMap.objects.create(ch=1, bell=1, valid_from=timezone.now())
+        ChannelMap.objects.create(ch=2, bell=4, valid_from=timezone.now())
+        for query in ("?via=ws", "?via=serial"):
+            r = self.client.get(reverse("farm_heads") + query)
+            m = r.context["cfg"]["mapping"]
+            self.assertEqual(len(m), 8)
+            self.assertEqual(m["1"], {"head": 3, "bell": 1})
+            self.assertEqual(m["2"], {"head": None, "bell": 4})
+            self.assertEqual(m["3"], {"head": None, "bell": None})
+            self.assertContains(r, "-mapping-1")
+            self.assertContains(r, "the PT level (Orange/White)")
+            self.assertNotContains(r, "head 1 only")

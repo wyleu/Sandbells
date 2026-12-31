@@ -633,6 +633,13 @@ def farm_heads(request, index=None):
             "channelUrl": reverse("heads:channel"), "captureUrl": reverse("heads:capture"),
             "recordsUrl": reverse("heads:list")})
     from events import ptsample
+    if cfg is not None:
+        from bells import channel_mapping
+        cfg["mapping"] = {}
+        for ch in channel_mapping.CHANNELS:
+            head, bell = ptsample.declared(ch)
+            cfg["mapping"][str(ch)] = {"head": head.head_number if head is not None else None,
+                                       "bell": bell}
     try:
         pt_graph = ptsample.graph(location=request.GET.get("show"))
     except Exception:
