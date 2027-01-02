@@ -92,19 +92,19 @@
   .pb-band .bn { font-size: 2.2rem; font-weight: 800; line-height: 1; }
   .pb-band .nt { font-size: 1.3rem; font-weight: 700; }
   .pb-head { display: block; width: calc(100% - 1.2rem); margin: 0.45rem 0.6rem 0.3rem; font-size: 1.05rem;
-             font-weight: 700; border-radius: 1rem; border: 2px solid #6b7177; background: #f4f2ec;
+             font-weight: 700; border-radius: 1rem; border: 2px solid #6b7177; background: #fff;
              color: #1f2326; padding: 0.25rem 0.3rem; }
   .pb-lead { display: flex; align-items: center; justify-content: center; gap: 0.4rem; font-size: 1rem;
              font-weight: 600; padding: 0.2rem 0 0.5rem; min-height: 1.6rem; }
-  .pb-lead.none { color: #5d6368; }
   .pb-sw { width: 1.25rem; height: 1.25rem; border-radius: 5px; border: 2px solid rgba(0,0,0,.35);
-           display: inline-block; padding: 0; cursor: pointer; }
+           display: inline-block; padding: 0; }
+  .pb-head option, .pb-sw.pb-head-sw { background: #fff; }
+  .pb-head option { color: #1f2326; }
   .pb-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 1rem 1.2rem 0;
              background: #e7e1d5; border: 2px solid #cfc7b7; border-radius: 0.7rem; padding: 0.6rem 1rem; }
   .pb-tray .tl { white-space: nowrap; font-size: 1.1rem; font-weight: 700; margin-right: 0.6rem; line-height: 1.2; }
   .pb-chip { display: flex; align-items: center; gap: 0.5rem; background: #fff; border: 2px solid #bdb5a6;
              border-radius: 0.6rem; padding: 0.35rem 0.7rem 0.35rem 0.4rem; font-weight: 700; }
-  .pb-chip .nm { font-weight: 600; color: #555b60; }
   .pb-hint { font-size: 1rem; margin: 0.6rem 1.4rem 0; color: #3d4246; min-height: 1.3rem; }
   .bell-map .sound-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.6rem;
                          padding: 1rem 1.1rem; border: 2px solid #555; border-radius: 0.6rem; margin: 0.6rem 0 1rem; }
@@ -269,8 +269,8 @@
             <option value="">No head</option>
             {% for h in pb_heads %}<option value="{{ h.n }}"{% if b.head == h.n %} selected{% endif %}>Head {{ h.n }}</option>{% endfor %}
           </select>
-          <div class="pb-lead{% if not b.lead %} none{% endif %}" id="pb-lead-{{ b.bell }}">
-            {% if b.lead %}<span class="pb-sw" style="background: {{ b.lead_hex }}"></span>{{ b.lead_name }} lead{% else %}No lead{% endif %}
+          <div class="pb-lead" id="pb-lead-{{ b.bell }}">
+            <span class="pb-sw" style="background: {{ b.colour }}"></span>{{ b.cable|capfirst }} lead
           </div>
         </div>
         <input type="hidden" name="{{ b.chan_field }}" id="pb-chan-{{ b.bell }}" value="{% if b.channel %}{{ b.channel }}{% endif %}">
@@ -298,7 +298,7 @@
   </form>
   <form method="post" id="pb-clear-form" action="{% url 'chime_bells_guide_clear' %}">{% csrf_token %}<input type="hidden" name="back" value="1"></form>
   {{ pb_data|json_script:"patchbay-data" }}
-  <script src="{% static 'js/bell_patchbay.js' %}?v=5"></script>
+  <script src="{% static 'js/bell_patchbay.js' %}?v=6"></script>
 
   <script src="{% static 'js/midi_vol.js' %}"></script>
 </div>

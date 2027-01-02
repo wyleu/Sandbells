@@ -107,6 +107,26 @@ class PatchbayPageTests(GuideFileMixin, TestCase):
         self.assertEqual(body.count('class="pb-sock"'), 8)
         self.assertEqual(body.count('class="pb-stub"'), 8)
 
+    def test_get_draws_each_bells_own_cable_colour_whatever_head_is_fitted(self):
+        from bells import bell_map
+        colours, _src = bell_map.colours()
+        names = bell_map.cable_names()
+
+        def check():
+            body = self.client.get(self.url).content.decode()
+            for n in patchbay.BELLS:
+                row = body.split('id="pb-lead-%d">' % n)[1].split("</div>")[0].strip()
+                self.assertEqual(row, '<span class="pb-sw" style="background: %s"></span>%s lead'
+                                 % (colours[n], names[n].capitalize()))
+        check()
+        PhysicalHead.objects.update(bell=None)
+        first = PhysicalHead.objects.order_by("head_number").first()
+        bell_without_head = 2
+        PhysicalHead.objects.filter(pk=first.pk).update(bell=bell_without_head)
+        check()
+        PhysicalHead.objects.update(bell=None)
+        check()
+
     def test_get_seeds_heads_on_first_access(self):
         PhysicalHead.objects.all().delete()
         self.client.get(self.url)
@@ -603,7 +623,7 @@ class HomeClapperRingTests(GuideFileMixin, TestCase):
 
     def test_bell_map_page_cache_busts_the_patchbay_script(self):
         body = self.client.get(reverse("chime_bells")).content.decode()
-        self.assertIn("js/bell_patchbay.js?v=5", body)
+        self.assertIn("js/bell_patchbay.js?v=6", body)
 
 
 class PatchbayDelayTests(GuideFileMixin, TestCase):

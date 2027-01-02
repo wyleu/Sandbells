@@ -1,7 +1,7 @@
 /* bell_patchbay.js -- the Bells page patchbay (Option A): drag or tap a bell's plug onto a
  * concentrator channel.  Pointer Events only (no HTML5 drag and drop), one live SVG path
  * updated in requestAnimationFrame.  The plain state functions (patch, unplug, setHead,
- * cycleLead, isDefault) are also run under node by js_tests/bell_patchbay.test.js.
+ * isDefault) are also run under node by js_tests/bell_patchbay.test.js.
  *
  * state = { chan: {bell: channel|null}, head: {bell: head|null}, lead: {head: colour},
  *           delay: {channel: ms} }
@@ -60,13 +60,6 @@
       }
     }
     s.head[bell] = head;
-    return s;
-  }
-
-  function cycleLead(state, head, order) {
-    var s = copy(state);
-    var i = order.indexOf(s.lead[head]);
-    s.lead[head] = order[(i + 1) % order.length];
     return s;
   }
 
@@ -160,7 +153,7 @@
     return brighten(rgb);
   }
 
-  var api = { patch: patch, unplug: unplug, setHead: setHead, cycleLead: cycleLead,
+  var api = { patch: patch, unplug: unplug, setHead: setHead,
               oneToOne: oneToOne, bellOn: bellOn, same: same, copy: copy,
               unplugChannel: unplugChannel, followLeds: followLeds,
               followHeartbeat: followHeartbeat, guideColour: guideColour,
@@ -174,7 +167,6 @@
     var dataEl = document.getElementById("patchbay-data");
     if (!form || !dataEl) return;
     var data = JSON.parse(dataEl.textContent);
-    var LEAD_HEX = data.leadHex, ORDER = data.leadOrder;
     var saved = { chan: {}, head: {}, lead: {}, delay: {} };
     var delayLimits = data.delayLimits;
     CHANNELS.forEach(function (ch) { saved.delay[ch] = data.delays[String(ch)]; });
@@ -192,15 +184,8 @@
 
     function bellColour(b) { return data.bells[String(b)].colour; }
     function bellInk(b) { return data.bells[String(b)].ink; }
-    function leadOf(b) {
-      var h = state.head[b];
-      return h ? state.lead[h] : null;
-    }
-    function cordColour(b) {
-      var l = leadOf(b);
-      return l ? LEAD_HEX[l] : bellColour(b);
-    }
-    function name(c) { return c.charAt(0).toUpperCase() + c.slice(1); }
+    /* A cable is always the colour of the bell it comes from, whatever head is on it. */
+    function cordColour(b) { return bellColour(b); }
 
     function el(tag, attrs, parent) {
       var e = document.createElementNS(SVGNS, tag);
@@ -266,8 +251,7 @@
           jack.hidden = false;
           jack.textContent = "B" + b + (h ? " · H" + h : "");
           jack.style.background = c;
-          jack.style.color = (leadOf(b) === "yellow" || leadOf(b) === "white") ? "#1c1c1c" : bellInk(b);
-          if (!leadOf(b)) jack.style.color = bellInk(b);
+          jack.style.color = bellInk(b);
           jack.setAttribute("data-bell", b);
           empty.hidden = true;
           un.hidden = false;
@@ -297,22 +281,6 @@
         stub.classList.toggle("selected", selected === b);
         var sel = $("pb-head-" + b);
         sel.value = state.head[b] ? String(state.head[b]) : "";
-        var lead = $("pb-lead-" + b), l = leadOf(b);
-        if (l) {
-          lead.className = "pb-lead";
-          lead.innerHTML = "";
-          var sw = document.createElement("button");
-          sw.type = "button";
-          sw.className = "pb-sw";
-          sw.style.background = LEAD_HEX[l];
-          sw.title = "Change lead colour";
-          sw.setAttribute("data-lead-head", state.head[b]);
-          lead.appendChild(sw);
-          lead.appendChild(document.createTextNode(name(l) + " lead"));
-        } else {
-          lead.className = "pb-lead none";
-          lead.textContent = state.head[b] ? "" : "No lead";
-        }
         $("pb-chan-" + b).value = state.chan[b] ? String(state.chan[b]) : "";
       });
       Object.keys(state.lead).forEach(function (h) { $("pb-leadval-" + h).value = state.lead[h]; });
@@ -324,18 +292,10 @@
         if (on) { fitted++; return; }
         var chip = document.createElement("div");
         chip.className = "pb-chip";
-        var sw = document.createElement("button");
-        sw.type = "button";
-        sw.className = "pb-sw";
-        sw.style.background = LEAD_HEX[state.lead[h]];
-        sw.title = "Change lead colour";
-        sw.setAttribute("data-lead-head", h);
+        var sw = document.createElement("span");
+        sw.className = "pb-sw pb-head-sw";
         chip.appendChild(sw);
-        chip.appendChild(document.createTextNode("H" + h + " "));
-        var nm = document.createElement("span");
-        nm.className = "nm";
-        nm.textContent = name(state.lead[h]);
-        chip.appendChild(nm);
+        chip.appendChild(document.createTextNode("H" + h));
         tray.appendChild(chip);
       });
       $("pb-fitted").textContent = fitted + " of " + Object.keys(state.lead).length + " fitted";
@@ -475,13 +435,6 @@
       if (!sel.classList || !sel.classList.contains("pb-head")) return;
       var bell = Number(sel.id.replace("pb-head-", ""));
       state = setHead(state, bell, sel.value ? Number(sel.value) : null);
-      render();
-    });
-
-    form.addEventListener("click", function (ev) {
-      var sw = ev.target.closest && ev.target.closest("[data-lead-head]");
-      if (!sw) return;
-      state = cycleLead(state, sw.getAttribute("data-lead-head"), ORDER);
       render();
     });
 

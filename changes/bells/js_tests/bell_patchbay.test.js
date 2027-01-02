@@ -75,16 +75,6 @@ test("a head picked for another bell moves there", () => {
   assert.equal(t.head[2], null);
 });
 
-test("lead colour cycles through the 10-colour pack and wraps", () => {
-  const PB = load();
-  const order = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "grey", "black", "white"];
-  let s = base();
-  s = PB.cycleLead(s, 10, order);
-  assert.equal(s.lead[10], "red");
-  s = PB.cycleLead(s, 1, order);
-  assert.equal(s.lead[1], "orange");
-});
-
 test("1:1 Default puts every bell on its own channel number", () => {
   const PB = load();
   const s = PB.oneToOne(base());
