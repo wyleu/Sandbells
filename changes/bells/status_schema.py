@@ -364,7 +364,9 @@ def from_serial_heartbeat(latest: dict, inst: dict | None = None) -> dict:
     ]
     mem = b.get("mem_free")
     lost, late = b.get("edges_lost") or 0, b.get("late_drains") or 0
+    from bells.pico_build import code_item
     conc = [
+        code_item(b.get("build"), b.get("built")),
         _item("uptime", "Up", _ago_text((b.get("uptime_s") or 0) * 1000) if b.get("uptime_s") is not None else None),
         _item("reset", "Last reset", b.get("last_reset"),
               "warn" if str(b.get("last_reset") or "").upper() == "WATCHDOG" else None),

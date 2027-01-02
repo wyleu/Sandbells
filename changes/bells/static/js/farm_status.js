@@ -73,9 +73,14 @@
     }
 
     main.innerHTML = "";
+    main.className = sections.some(function (sec) { return sec.id === "concentrator"; })
+      ? "farm-pico" : "";
     sections.forEach(function (sec) {
       var box = document.createElement("section");
       box.className = "farm-section";
+      if (sec.id === "concentrator") {
+        box.className += " farm-concentrator";
+      }
       var h = document.createElement("h2");
       h.textContent = sec.title || sec.id || "";
       box.appendChild(h);
@@ -83,6 +88,14 @@
       (sec.items || []).forEach(function (it) {
         var dt = document.createElement("dt");
         dt.textContent = it.label || it.key || "";
+        if (sec.id === "concentrator" && it.key === "code") {
+          // one line across the card, so the build and its time fit
+          dt.textContent = (it.label || "Code") + ": " + (it.value || "unknown");
+          dt.className = "farm-code" + (it.level ? " val-" + it.level : "");
+          if (it.hint) dt.title = it.hint;
+          dl.appendChild(dt);
+          return;
+        }
         var dd = document.createElement("dd");
         if (it.color) {
           var sw = document.createElement("span");

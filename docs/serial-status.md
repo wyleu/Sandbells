@@ -57,3 +57,11 @@ sends `{"t":"led","n","p","s"}` on each panel change (at most one per
 * Cost on the kiosk Pi: 4 small requests a second while the Strokes page
   is visible and the echo live (the page already makes about 1.5).  Slower:
   raise `LINK_LED_POLL_MS` (flashes shorter than it may then be missed).
+
+## Running code
+
+The CONCENTRATOR card starts with **Code**: the build and build time (UK time)
+that the running Pico reports in every USB serial heartbeat (`build`, `built`).
+Over Wi-Fi the Pico reports its build without the build time. When this server
+has its own `sandswing` git checkout, the card also says whether that build
+matches the checkout's HEAD.

@@ -176,3 +176,46 @@ button.act {
 }
 button.act:hover { background: #3b3223; border-color: #a58a4a; }
 button.act:disabled { opacity: 0.6; cursor: default; }
+
+/* the running build: full width at the top of the Concentrator card */
+.farm-section .farm-code {
+  grid-column: 1 / -1;
+  opacity: 1;
+  font-weight: 600;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.farm-concentrator dl {
+  row-gap: 0.1rem;
+}
+.farm-concentrator h2 {
+  margin-bottom: 0.25rem;
+}
+
+/* shorter screens: four columns, two rows, so every Pico card fits */
+@media (max-height: 900px) {
+  #farm-main.farm-pico {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  #farm-main.farm-pico .farm-section {
+    padding: 0.35rem 0.5rem;
+  }
+  #farm-main.farm-pico .farm-section h2 {
+    margin-bottom: 0.2rem;
+    font-size: 0.85rem;
+  }
+  #farm-main.farm-pico .farm-section dl {
+    grid-template-columns: minmax(5.5rem, 42%) 1fr;
+    gap: 0.05rem 0.4rem;
+    font-size: 0.82rem;
+    line-height: 1.1;
+  }
+  #farm-main.farm-pico .swatch {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  body:has(#farm-main.farm-pico) #farm-id .mphoto {
+    --s: 52px !important;
+  }
+}

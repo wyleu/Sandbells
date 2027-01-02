@@ -42,6 +42,7 @@ from bells.functions import (
 from bells.app_settings import display_settings
 from bells.compose import compose_directed_legs, pick_random_leg_patterns, menu_patterns
 from bells.status_schema import wrap_document, from_serial_heartbeat
+from bells.pico_build import wifi_document
 from events import constants as EVENTS
 from bells import midi_vol
 
@@ -300,7 +301,7 @@ def farm_device_status(request):
             with urlopen(u + ("&" if "?" in u else "?") + query if query else u, timeout=8 if len(urls) == 1 else STATUS_TRY_TIMEOUT_S) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             _LAST_GOOD[owner["id"]] = u
-            return JsonResponse(wrap_document(data))
+            return JsonResponse(wifi_document(wrap_document(data), owner))
         except Exception as e:
             err = str(e)
     if serial is not None:
