@@ -175,6 +175,9 @@ class RigLocation(models.Model):
     location; with no rows it is PT_LOCATION_DEFAULT."""
     location = models.CharField(max_length=C.PT_LOCATION_MAX_LEN, choices=C.PT_LOCATIONS)
     valid_from = models.DateTimeField(default=timezone.now, db_index=True, help_text="UTC")
+    source = models.CharField(max_length=C.LOCATION_SOURCE_MAX_LEN, choices=C.LOCATION_SOURCES,
+                              default=C.LOCATION_SOURCE_MANUAL,
+                              help_text="manual, or the time host that was found")
 
     class Meta:
         ordering = ["valid_from", "id"]

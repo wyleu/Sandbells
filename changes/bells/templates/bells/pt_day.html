@@ -13,8 +13,8 @@ the head panel with the 24-hour graph (server-drawn SVG), the rig location
   <div class="pt-day-loc">
     <form method="post" action="{% url 'farm_heads_pt_location' %}" class="pt-day-set">
       {% csrf_token %}
-      <span class="pt-day-now">The rig is at: <strong>{{ pt_graph.current_label }}</strong>{% if not pt_graph.location_set %} <span class="pt-day-unset">(not set yet)</span>{% endif %}</span>
-      <span class="pt-day-ask">Rig moved? Press where it is now:</span>
+      <span class="pt-day-now">The rig is at: <strong>{{ pt_graph.location_description }}</strong>{% if not pt_graph.location_set %} <span class="pt-day-unset">(not set yet)</span>{% endif %}</span>
+      <span class="pt-day-ask" title="sandmon and sandgps3 decide where the rig is when a light reading is saved, every {{ pt_graph.location_recheck_min }} minutes. These buttons are used when neither answers.">Set by hand (if not found):</span>
       {% for c in pt_graph.choices %}
       <button type="submit" name="location" value="{{ c.key }}" class="pt-loc-btn{% if c.current %} on{% endif %}"{% if c.current and pt_graph.location_set %} aria-pressed="true"{% endif %}>{{ c.label }}</button>
       {% endfor %}

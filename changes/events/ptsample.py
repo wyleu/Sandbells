@@ -58,15 +58,28 @@ def location_is_set():
 
 
 def set_location(location, at=None):
-    """Record a change of rig location (history kept).  Setting the location
-    already in force changes nothing.  -> True if a row was added."""
+    """Record a change of rig location by hand (history kept).  Setting the
+    manual location already in force changes nothing.  -> True if a row was added."""
     from .models import RigLocation
     if location not in C.PT_LOCATION_KEYS:
         raise ValueError("not a rig location: %r" % (location,))
-    if location_is_set() and current_location() == location:
+    latest = RigLocation.objects.order_by("-valid_from", "-id").first()
+    if (latest is not None and latest.location == location
+            and latest.source == C.LOCATION_SOURCE_MANUAL):
         return False
-    RigLocation.objects.create(location=location, **({"valid_from": at} if at else {}))
+    RigLocation.objects.create(location=location, source=C.LOCATION_SOURCE_MANUAL,
+                               **({"valid_from": at} if at else {}))
     return True
+
+
+def location_description():
+    """The current location and how it was set, for the light panel."""
+    from .autolocation import describe
+    from .models import RigLocation
+    latest = RigLocation.objects.order_by("-valid_from", "-id").first()
+    if latest is None:
+        return describe(C.PT_LOCATION_DEFAULT, C.LOCATION_SOURCE_MANUAL)
+    return describe(latest.location, latest.source)
 
 
 def clean_location(value):
@@ -91,6 +104,8 @@ class QuarterLogger:
     is logged once, and tried again on the next heartbeat)."""
 
     def __init__(self, save=None, lookup=None, last_at=None):
+        from .autolocation import Detector
+        self.detector = Detector()
         self.save = save or _save
         self.lookup = lookup or declared
         self.last_at = last_at or _last_at
@@ -120,9 +135,10 @@ class QuarterLogger:
         if self.slot is not None and slot <= self.slot:
             return False
         head, bell = self.lookup(C.PT_SAMPLE_CHANNEL)
+        location = self.detector.detect(at)
         self.save({"at": at, "channel": r["ch"], "pt_v": r["pt_v"], "pt_span": r["pt_span"],
                    "head": head, "bell": bell, "uid": r["uid"],
-                   "location": current_location(at)})
+                   "location": location})
         self.slot = slot
         self.rows += 1
         return True
@@ -264,6 +280,8 @@ def graph(now=None, days=C.PT_SAMPLE_GRAPH_DAYS, location=None):
         "legend": list(reversed(out_days)),
         "location": location, "location_label": C.PT_LOCATION_LABELS[location],
         "current": current, "current_label": C.PT_LOCATION_LABELS[current],
+        "location_description": location_description(),
+        "location_recheck_min": C.LOCATION_RECHECK_MIN,
         "location_set": location_is_set(),
         "choices": [{"key": k, "label": lab, "shown": k == location, "current": k == current}
                     for k, lab in C.PT_LOCATIONS],

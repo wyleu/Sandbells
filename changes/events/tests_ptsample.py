@@ -32,8 +32,17 @@ def uk(y, mo, d, h, mi, s=0):
     return datetime(y, mo, d, h, mi, s, tzinfo=LONDON)
 
 
+def offline(test):
+    """No network in these tests: neither time host answers unless a test says so."""
+    patcher = mock.patch("events.autolocation.host_answers", return_value=False)
+    probe = patcher.start()
+    test.addCleanup(patcher.stop)
+    return probe
+
+
 class Recording(TestCase):
     def setUp(self):
+        offline(self)
         PhysicalHead.ensure_seeded()
         self.lg = ptsample.QuarterLogger()
 
@@ -174,6 +183,7 @@ class Graph(TestCase):
 
 class Location(TestCase):
     def setUp(self):
+        offline(self)
         PhysicalHead.ensure_seeded()
         self.lg = ptsample.QuarterLogger()
 

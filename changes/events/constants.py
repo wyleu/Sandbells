@@ -599,8 +599,9 @@ PT_SAMPLE_SVG_BOTTOM = 44              # room for the hour labels
 PT_SAMPLE_HOURS_PER_DAY = 24
 PT_SAMPLE_MINUTES_PER_HOUR = 60
 # where the rig is: the same Pico moves between the desk and the tower, so the
-# location is set by hand on the sandheads light panel (RigLocation history),
-# never guessed from the Pico's UID.  Each PtSample keeps the location in force.
+# location comes from the local time hosts (below), or by hand on the sandheads
+# light panel (RigLocation history), never guessed from the Pico's UID.
+# Each PtSample keeps the location in force.
 PT_LOCATION_DESK = "desk"
 PT_LOCATION_TOWER = "tower"
 PT_LOCATIONS = ((PT_LOCATION_DESK, "Desk"), (PT_LOCATION_TOWER, "Tower"))
@@ -609,3 +610,24 @@ PT_LOCATION_LABELS = dict(PT_LOCATIONS)
 PT_LOCATION_MAX_LEN = 16
 # never set yet: readings are marked Desk (the bench at home, where the rig is set up)
 PT_LOCATION_DEFAULT = PT_LOCATION_DESK
+
+# ---- automatic rig location, checked when a light reading is taken ----
+LOCATION_TOWER_HOST = "sandmon.local"
+LOCATION_DESK_HOST = "sandgps3.local"
+LOCATION_HOSTS = ((LOCATION_TOWER_HOST, PT_LOCATION_TOWER),     # checked in this order
+                  (LOCATION_DESK_HOST, PT_LOCATION_DESK))
+LOCATION_SOURCE_MANUAL = "manual"
+LOCATION_SOURCE_FOUND = {LOCATION_TOWER_HOST: "found sandmon",
+                         LOCATION_DESK_HOST: "found sandgps3"}
+LOCATION_SOURCES = ((LOCATION_SOURCE_MANUAL, "Manual"),
+                    (LOCATION_TOWER_HOST, LOCATION_SOURCE_FOUND[LOCATION_TOWER_HOST]),
+                    (LOCATION_DESK_HOST, LOCATION_SOURCE_FOUND[LOCATION_DESK_HOST]))
+LOCATION_SOURCE_MAX_LEN = 32
+LOCATION_PROBE_TIMEOUT_S = 2.0       # seconds per host, name lookup and answer together
+LOCATION_RECHECK_MIN = PT_SAMPLE_EVERY_MIN
+LOCATION_PROBE_PORT = 22             # TCP: accepting or refusing the connection is an answer
+LOCATION_RESOLVER = "/usr/bin/getent"
+LOCATION_RESOLVER_DB = "ahostsv4"
+LOCATION_SUCCESS = 0
+PT_RELABEL_TIME_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d")
+PT_RELABEL_SHOW_FORMAT = "%Y-%m-%d %H:%M"
